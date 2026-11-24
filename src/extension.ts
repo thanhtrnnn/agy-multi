@@ -5,7 +5,9 @@ import { AccountsTree } from './tree';
 import { QuotaService, Method } from './service';
 import { HubFetcher } from './hub';
 import { DirectFetcher } from './direct';
-import { AccountResult, statusSummary } from './model';
+import { AccountResult, bestAccount, statusSummary } from './model';
+import { dashboardHtml } from './dashboard';
+import { randomBytes } from 'node:crypto';
 
 let service: QuotaService | undefined;
 
@@ -22,16 +24,36 @@ export function activate(ctx: vscode.ExtensionContext): void {
 
   const tree = new AccountsTree();
   const view = vscode.window.createTreeView('agyQuota.accounts', { treeDataProvider: tree });
-  const status = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 100);
+  const status = vscode.window.createStatusBarItem('agyQuota.status', vscode.StatusBarAlignment.Right, 100);
+  status.name = 'Agy Quota';
   status.text = '$(sync~spin) Agy quota…';
-  status.command = 'agyQuota.accounts.focus';
+  status.command = 'agyQuota.openDashboard';
+
+  let panel: vscode.WebviewPanel | undefined;
+  const paint = () => {
+    if (!panel) return;
+    panel.webview.html = dashboardHtml(service!.last, { now: new Date(), group: cfg().get<string>('statusBarGroup', 'gemini'),
+      nonce: randomBytes(16).toString('base64'), cspSource: panel.webview.cspSource });
+  };
+  const openDashboard = () => {
+    if (panel) { panel.reveal(); return; }
+    panel = vscode.window.createWebviewPanel('agyQuota.dashboard', 'Agy Quota', vscode.ViewColumn.Active, { enableScripts: true });
+    panel.iconPath = vscode.Uri.joinPath(ctx.extensionUri, 'media', 'icon.svg');
+    panel.webview.onDidReceiveMessage(m => { if (m?.type === 'refresh') void refresh(); });
+    panel.onDidDispose(() => { panel = undefined; });
+    paint();
+  };
   status.show();
 
   const render = (results: AccountResult[]) => {
     tree.set(results);
     const s = statusSummary(results, cfg().get<string>('statusBarGroup', 'gemini'));
     status.text = s.text;
-    status.tooltip = new vscode.MarkdownString(s.tooltip + '\n\n_Click to open the Agy Quota view_');
+    const best = bestAccount(results, cfg().get<string>('statusBarGroup', 'gemini'));
+    status.backgroundColor = !best ? new vscode.ThemeColor('statusBarItem.errorBackground')
+      : best.remaining < 0.2 ? new vscode.ThemeColor('statusBarItem.warningBackground') : undefined;
+    status.tooltip = new vscode.MarkdownString(s.tooltip + '\n\n_Click to open the dashboard_');
+    paint();
   };
   service.onDidChange(render);
 
@@ -46,11 +68,13 @@ export function activate(ctx: vscode.ExtensionContext): void {
     const mins = Math.max(1, cfg().get<number>('refreshMinutes', 5));
     timer = setInterval(() => void refresh(), mins * 60_000);
   };
-  const ticker = setInterval(() => tree.tick(), 60_000); // keep countdowns / "ago" fresh
+  const ticker = setInterval(() => { tree.tick(); paint(); }, 60_000); // keep countdowns / "ago" fresh
 
   ctx.subscriptions.push(
     view, status,
     vscode.commands.registerCommand('agyQuota.refresh', refresh),
+    vscode.commands.registerCommand('agyQuota.openDashboard', openDashboard),
+    { dispose: () => panel?.dispose() },
     vscode.commands.registerCommand('agyQuota.openSettings', () =>
       vscode.commands.executeCommand('workbench.action.openSettings', 'agyQuota')),
     vscode.workspace.onDidChangeConfiguration(e => {

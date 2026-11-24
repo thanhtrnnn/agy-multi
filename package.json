@@ -32,6 +32,12 @@
   "contributes": {
     "commands": [
       {
+        "command": "agyQuota.openDashboard",
+        "title": "Open Dashboard",
+        "category": "Agy Quota",
+        "icon": "$(graph)"
+      },
+      {
         "command": "agyQuota.refresh",
         "title": "Refresh",
         "category": "Agy Quota",
@@ -63,6 +69,11 @@
     },
     "menus": {
       "view/title": [
+        {
+          "command": "agyQuota.openDashboard",
+          "when": "view == agyQuota.accounts",
+          "group": "navigation"
+        },
         {
           "command": "agyQuota.refresh",
           "when": "view == agyQuota.accounts",
