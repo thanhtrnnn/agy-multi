@@ -26,7 +26,7 @@ const base = (http: HttpFn, token: OAuthToken) => new DirectFetcher({
   agyPath: '/agy', realHome: '/R', http, now: () => now, read: async () => token,
   client: async () => ({ clientId: 'cid', clientSecret: 'sec' }), version: async () => '1.5.15',
 });
-const quotaCalls = (c: { url: string }[]) => c.filter(x => x.url.includes('retrieveUserQuotaSummary'));
+const quotaCalls = <T extends { url: string }>(c: T[]): T[] => c.filter(x => x.url.includes('retrieveUserQuotaSummary'));
 
 test('fresh token: one quota call with bearer + antigravity user agent, no refresh', async () => {
   const { calls, http } = fakeHttp();

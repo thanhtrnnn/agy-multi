@@ -22,5 +22,102 @@
     "esbuild": "^0.28.2",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2"
+  },
+  "categories": [
+    "Other"
+  ],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "contributes": {
+    "commands": [
+      {
+        "command": "agyQuota.refresh",
+        "title": "Refresh",
+        "category": "Agy Quota",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "agyQuota.openSettings",
+        "title": "Settings",
+        "category": "Agy Quota",
+        "icon": "$(gear)"
+      }
+    ],
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "agyQuota",
+          "title": "Agy Quota",
+          "icon": "media/icon.svg"
+        }
+      ]
+    },
+    "views": {
+      "agyQuota": [
+        {
+          "id": "agyQuota.accounts",
+          "name": "Accounts"
+        }
+      ]
+    },
+    "menus": {
+      "view/title": [
+        {
+          "command": "agyQuota.refresh",
+          "when": "view == agyQuota.accounts",
+          "group": "navigation"
+        },
+        {
+          "command": "agyQuota.openSettings",
+          "when": "view == agyQuota.accounts",
+          "group": "navigation"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "Agy Quota",
+      "properties": {
+        "agyQuota.method": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "hub",
+            "direct"
+          ],
+          "default": "auto",
+          "enumDescriptions": [
+            "Direct API, falling back to a short-lived agy hub per account",
+            "Start a short-lived `agy --hub` per account (includes Gemini weekly limit)",
+            "Call Google directly with each account's token (fast; Gemini shows 5h only)"
+          ],
+          "description": "How quota is fetched."
+        },
+        "agyQuota.refreshMinutes": {
+          "type": "number",
+          "default": 5,
+          "minimum": 1,
+          "description": "Minutes between automatic refreshes."
+        },
+        "agyQuota.agyPath": {
+          "type": "string",
+          "default": "~/.local/bin/agy",
+          "description": "Path to the agy CLI."
+        },
+        "agyQuota.statusBarGroup": {
+          "type": "string",
+          "enum": [
+            "gemini",
+            "thirdParty"
+          ],
+          "default": "gemini",
+          "enumDescriptions": [
+            "Gemini models",
+            "Claude and GPT models"
+          ],
+          "description": "Model group shown in the status bar."
+        }
+      }
+    }
   }
 }
