@@ -1,0 +1,22 @@
+# Agy Quota Monitor
+
+VSCode sidebar + status bar showing remaining Antigravity quota for every agy account on this Mac
+(`agy` = real home, `agy-N` = `~/.agy-homes/N`).
+
+## Methods (`agyQuota.method`)
+| method | how | shows |
+|---|---|---|
+| `auto` (default) | hub, falling back to direct per account | everything (direct fallback: Claude/GPT only) |
+| `hub` | short-lived `agy --hub --app_data_dir=antigravity-monitor` per account (max 2 at once), stopped after reading | Gemini + Claude/GPT, 5h + weekly, email, plan |
+| `direct` | reads the account's token with `/usr/bin/security` and calls `cloudcode-pa` `retrieveUserQuotaSummary` | Claude/GPT group only (Google doesn't expose Gemini quota there), email |
+
+Other settings: `agyQuota.refreshMinutes` (5), `agyQuota.agyPath` (`~/.local/bin/agy`),
+`agyQuota.statusBarGroup` (`gemini` | `thirdParty`).
+
+## Safety rules
+- Profile keychains are always unlocked (password from the real login keychain) before anything
+  touches them — a locked keychain would otherwise pop a macOS password dialog.
+- Nothing is ever written to a keychain or to agy's state; tokens stay in memory, never logged.
+
+## Develop
+`npm test` · `npm run typecheck` · `npx tsx scripts/live-check.ts hub|direct` · `npm run package`
