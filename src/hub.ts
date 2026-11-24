@@ -51,12 +51,16 @@ function rpc(port: number, csrf: string, method: string, timeoutMs = 20_000): Pr
 
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
 
+/** Signals agy's whole process group (it starts MCP servers as children). */
+function signalGroup(child: ChildProcess, sig: NodeJS.Signals): void {
+  if (!child.pid) return;
+  try { process.kill(-child.pid, sig); } catch { /* group already gone */ }
+}
+
 function kill(child: ChildProcess): void {
-  if (child.exitCode !== null || child.signalCode !== null) return;
-  child.kill('SIGTERM');
-  const t = setTimeout(() => { if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL'); }, 3000);
+  signalGroup(child, 'SIGTERM');
+  const t = setTimeout(() => signalGroup(child, 'SIGKILL'), 3000);
   t.unref();
-  child.once('exit', () => clearTimeout(t));
 }
 
 /** Starts a short-lived `agy --hub` for one profile, reads its quota, stops it. */
@@ -71,20 +75,22 @@ export class HubFetcher {
     await (this.opts.ensure ?? ensureUnlocked)(p, this.opts.realHome);
     if (this.disposed) throw new Error('disposed');
     const port = await freePort();
+    if (this.disposed) throw new Error('disposed');
     const csrf = randomBytes(16).toString('hex');
     const child = spawn(this.opts.agyPath, ['--hub', `--hub-port=${port}`, '--app_data_dir=antigravity-monitor'], {
       env: { ...process.env, HOME: p.home, AGY_ENABLE_HUB: '1', ANTIGRAVITY_SERVER_CSRF_TOKEN: csrf },
-      stdio: 'ignore', detached: false,
+      stdio: 'ignore', detached: true, // own process group, so kill() reaches its children
     });
     this.children.add(child);
     let exitInfo: string | undefined;
     child.once('exit', (code, sig) => { exitInfo = `hub exited (${code !== null ? `code ${code}` : sig})`; this.children.delete(child); });
-    child.once('error', e => { exitInfo = `hub failed to start: ${e.message}`; });
+    child.once('error', e => { exitInfo = `hub failed to start: ${e.message}`; this.children.delete(child); });
     try {
       const deadline = Date.now() + timeout;
       let status: { status: number; json: any } | undefined;
       while (!status) {
-        if (exitInfo) throw new Error(this.disposed ? 'disposed' : exitInfo);
+        if (this.disposed) throw new Error('disposed');
+        if (exitInfo) throw new Error(exitInfo);
         if (Date.now() > deadline) throw new Error(`hub did not start within ${timeout / 1000}s`);
         try {
           const r = await rpc(port, csrf, 'GetUserStatus', 5000);

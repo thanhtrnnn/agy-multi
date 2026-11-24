@@ -31,11 +31,33 @@ export function decodeKeyringValue(raw: string): { token: OAuthToken; authMethod
 
 const envFor = (home: string): NodeJS.ProcessEnv => ({ ...process.env, HOME: home });
 
+// SecKeychainGetStatus never shows UI (unlike `security show-keychain-info` or any item query on a
+// locked keychain). Prints the status bits; bit 1 = kSecUnlockStateStatus.
+const STATUS_PROBE = [
+  'import ctypes,sys',
+  "S=ctypes.cdll.LoadLibrary('/System/Library/Frameworks/Security.framework/Security')",
+  'kc=ctypes.c_void_p();st=ctypes.c_uint32()',
+  'ok=S.SecKeychainOpen(sys.argv[1].encode(),ctypes.byref(kc))==0 and S.SecKeychainGetStatus(kc,ctypes.byref(st))==0',
+  'print(st.value if ok else 0)',
+].join('\n');
+
+/** True only when the keychain file is known to be unlocked; never prompts. */
+export async function isUnlocked(keychain: string, exec: Exec = defaultExec): Promise<boolean> {
+  try {
+    return (Number((await exec('/usr/bin/python3', ['-c', STATUS_PROBE, keychain], { ...process.env })).trim()) & 1) === 1;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Unlocks a shadow profile's keychain with its password from the real login keychain.
  * Never queries the profile keychain before unlocking: that would pop a GUI dialog.
  */
 export async function ensureUnlocked(p: Profile, realHome: string, exec: Exec = defaultExec): Promise<void> {
+  // every path reads the real login keychain (unlock password, or agy's own token for `agy`);
+  // if it is locked, any query would pop a macOS dialog — skip the account instead
+  if (!(await isUnlocked(join(realHome, 'Library/Keychains/login.keychain-db'), exec))) throw new Error('keychain locked');
   if (p.isReal || !p.unlockAccount) return;
   try {
     const pw = (await exec(SECURITY, ['find-generic-password', '-s', 'agy-profile-keychain', '-a', p.unlockAccount, '-w',

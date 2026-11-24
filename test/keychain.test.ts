@@ -9,11 +9,13 @@ const sample = { token: { access_token: 'a', expiry: '2026-11-24T10:00:00Z' }, a
 const real: Profile = { name: 'agy', home: '/R', keychain: '/R/Library/Keychains/login.keychain-db', isReal: true };
 const shadow: Profile = { name: 'agy-2', home: '/R/.agy-homes/2', keychain: '/R/.agy-homes/2/Library/Keychains/login.keychain-db', isReal: false, unlockAccount: '2' };
 
+let lockState = '3';
 function recorder(fail?: number) {
   const calls: { args: string[]; home?: string }[] = [];
   const exec: Exec = async (_f, args, env) => {
     calls.push({ args, home: env.HOME });
     if (fail === calls.length) throw new Error('exit 44');
+    if (args[0] === '-c') return lockState + '\n'; // keychain status probe
     return args.includes('gemini') ? enc(sample) + '\n' : 'pw\n';
   };
   return { calls, exec };
@@ -38,22 +40,34 @@ test('shadow profile: fetch unlock password, unlock, then read token — never s
   const { calls, exec } = recorder();
   const t = await readToken(shadow, '/R', exec);
   assert.equal(t.access_token, 'a');
-  assert.equal(calls.length, 3);
-  assert.deepEqual(calls.map(c => c.args[0]), ['find-generic-password', 'unlock-keychain', 'find-generic-password']);
-  assert.ok(calls[0].args.includes('agy-profile-keychain') && calls[0].home === '/R');
-  assert.ok(calls[1].args.includes('pw') && calls[1].home === shadow.home);
-  assert.ok(calls[2].args.includes(shadow.keychain) && calls[2].home === shadow.home);
+  assert.equal(calls.length, 4);
+  assert.deepEqual(calls.map(c => c.args[0]), ['-c', 'find-generic-password', 'unlock-keychain', 'find-generic-password']);
+  assert.ok(calls[1].args.includes('agy-profile-keychain') && calls[1].home === '/R');
+  assert.ok(calls[2].args.includes('pw') && calls[2].home === shadow.home);
+  assert.ok(calls[3].args.includes(shadow.keychain) && calls[3].home === shadow.home);
   assert.ok(calls.every(c => !c.args.includes('show-keychain-info')));
 });
 
-test('real profile reads token with a single call', async () => {
+test('real profile: status probe then a single token read', async () => {
   const { calls, exec } = recorder();
   await readToken(real, '/R', exec);
-  assert.equal(calls.length, 1);
+  assert.deepEqual(calls.map(c => c.args[0]), ['-c', 'find-generic-password']);
+});
+
+test('locked real login keychain: no security call at all (it would pop a dialog)', async () => {
+  lockState = '2';
+  try {
+    for (const p of [real, shadow]) {
+      const { calls, exec } = recorder();
+      await assert.rejects(readToken(p, '/R', exec), /keychain locked/);
+      assert.deepEqual(calls.map(c => c.args[0]), ['-c']);
+      assert.ok(calls[0].args.includes('/R/Library/Keychains/login.keychain-db'));
+    }
+  } finally { lockState = '3'; }
 });
 
 test('failing password lookup → keychain locked, no further calls', async () => {
-  const { calls, exec } = recorder(1);
+  const { calls, exec } = recorder(2);
   await assert.rejects(readToken(shadow, '/R', exec), /keychain locked/);
-  assert.equal(calls.length, 1);
+  assert.equal(calls.length, 2);
 });

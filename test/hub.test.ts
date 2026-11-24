@@ -60,3 +60,24 @@ test('unlock failure is reported without spawning', async () => {
   const h = new HubFetcher({ agyPath: '/nonexistent', realHome: '/R', ensure: async () => { throw new Error('keychain locked'); } });
   await assert.rejects(h.fetch(profile), /keychain locked/);
 });
+
+test('stopping the hub also kills processes it started (whole process group)', async () => {
+  withMode('ok');
+  const childPf = join(mkdtempSync(join(tmpdir(), 'agyq-gc-')), 'pid');
+  process.env.FAKE_CHILD_PIDFILE = childPf;
+  try {
+    await new HubFetcher({ agyPath: FAKE, realHome: '/R', ensure: noUnlock }).fetch(profile);
+    await sleep(500);
+    assert.equal(alive(pidOf(childPf)), false);
+  } finally { delete process.env.FAKE_CHILD_PIDFILE; }
+});
+
+test('dispose before the hub is spawned prevents the spawn', async () => {
+  const pf = withMode('never');
+  const h = new HubFetcher({ agyPath: FAKE, realHome: '/R', ensure: async () => { await sleep(50); } });
+  const p = h.fetch(profile);
+  h.dispose();
+  await assert.rejects(p, /disposed/);
+  await sleep(300);
+  assert.equal(existsSync(pf), false);
+});

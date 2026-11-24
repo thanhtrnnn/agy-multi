@@ -3,7 +3,14 @@
 import http from 'node:http';
 import { readFileSync, writeFileSync } from 'node:fs';
 const mode = process.env.FAKE_MODE ?? 'ok';
+import { spawn } from 'node:child_process';
 if (process.env.FAKE_PIDFILE) writeFileSync(process.env.FAKE_PIDFILE, String(process.pid));
+// like agy starting MCP servers: a grandchild that ignores nothing and must die with the group
+if (process.env.FAKE_CHILD_PIDFILE) {
+  const c = spawn(process.execPath, ['-e', 'setInterval(()=>{},1000)'], { stdio: 'ignore' });
+  writeFileSync(process.env.FAKE_CHILD_PIDFILE, String(c.pid));
+  process.on('SIGTERM', () => process.exit(0)); // exits WITHOUT killing its child
+}
 if (mode === 'crash') process.exit(3);
 if (mode === 'never') setInterval(() => {}, 1000);
 else {
