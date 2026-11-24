@@ -7,6 +7,7 @@ import { HubFetcher } from './hub';
 import { DirectFetcher } from './direct';
 import { AccountResult, bestAccount, statusSummary } from './model';
 import { dashboardHtml } from './dashboard';
+import { History, hoverSvg, insights } from './insights';
 import { randomBytes } from 'node:crypto';
 
 let service: QuotaService | undefined;
@@ -45,14 +46,28 @@ export function activate(ctx: vscode.ExtensionContext): void {
   };
   status.show();
 
-  const render = (results: AccountResult[]) => {
-    tree.set(results);
-    const s = statusSummary(results, cfg().get<string>('statusBarGroup', 'gemini'));
+  const HKEY = 'agyQuota.history';
+  const history = History.fromJSON(ctx.globalState.get(HKEY));
+  const group = () => cfg().get<string>('statusBarGroup', 'gemini');
+  const paintStatus = () => {
+    const results = service!.last, g = group(), now = new Date();
+    const s = statusSummary(results, g);
     status.text = s.text;
-    const best = bestAccount(results, cfg().get<string>('statusBarGroup', 'gemini'));
+    const best = bestAccount(results, g);
     status.backgroundColor = !best ? new vscode.ThemeColor('statusBarItem.errorBackground')
       : best.remaining < 0.2 ? new vscode.ThemeColor('statusBarItem.warningBackground') : undefined;
-    status.tooltip = new vscode.MarkdownString(s.tooltip + '\n\n_Click to open the dashboard_');
+    if (!results.length) return;
+    const svg = Buffer.from(hoverSvg(results, g)).toString('base64');
+    const md = new vscode.MarkdownString(['**Agy Quota**', '', `![quota chart](data:image/svg+xml;base64,${svg})`, '',
+      ...insights(results, history, g, now).map(l => l + '  '), '', '_Click to open the dashboard_'].join('\n'));
+    md.supportThemeIcons = true;
+    status.tooltip = md;
+  };
+  const render = (results: AccountResult[]) => {
+    tree.set(results);
+    history.record(results, new Date());
+    void ctx.globalState.update(HKEY, history.toJSON());
+    paintStatus();
     paint();
   };
   service.onDidChange(render);
@@ -68,7 +83,7 @@ export function activate(ctx: vscode.ExtensionContext): void {
     const mins = Math.max(1, cfg().get<number>('refreshMinutes', 5));
     timer = setInterval(() => void refresh(), mins * 60_000);
   };
-  const ticker = setInterval(() => { tree.tick(); paint(); }, 60_000); // keep countdowns / "ago" fresh
+  const ticker = setInterval(() => { tree.tick(); paintStatus(); paint(); }, 60_000); // keep countdowns / "ago" fresh
 
   ctx.subscriptions.push(
     view, status,
@@ -79,7 +94,7 @@ export function activate(ctx: vscode.ExtensionContext): void {
       vscode.commands.executeCommand('workbench.action.openSettings', 'agyQuota')),
     vscode.workspace.onDidChangeConfiguration(e => {
       if (e.affectsConfiguration('agyQuota.refreshMinutes')) schedule();
-      if (e.affectsConfiguration('agyQuota.statusBarGroup')) render(service!.last);
+      if (e.affectsConfiguration('agyQuota.statusBarGroup')) { paintStatus(); paint(); }
       if (e.affectsConfiguration('agyQuota.method')) void refresh();
     }),
     { dispose: () => { if (timer) clearInterval(timer); clearInterval(ticker); } },

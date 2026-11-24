@@ -23,3 +23,6 @@ Other settings: `agyQuota.refreshMinutes` (5), `agyQuota.agyPath` (`~/.local/bin
 
 ## Dashboard
 Click the status bar item (bottom right) or the graph icon in the Agy Quota view to open the dashboard: one card per account with its plan, and ring gauges for 5h and weekly quota per model group. The account with the most quota left is highlighted.
+
+## Status bar hover
+Hovering the status bar item shows a bar chart of every account (thick bar = 5h, thin = weekly) and insights: which account to use now, the next reset, low quotas, and a warning when an account is burning quota fast enough to run out before its reset. The burn rate comes from recent refreshes; only percentages and timestamps are kept, in VSCode extension storage.
