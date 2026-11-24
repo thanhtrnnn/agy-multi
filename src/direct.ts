@@ -2,7 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Profile } from './profiles';
 import { OAuthToken, readToken } from './keychain';
-import { AccountQuota, Group, fromQuotaSummary } from './model';
+import { AccountQuota, fromQuotaSummary } from './model';
 
 export type HttpFn = (url: string, init: { method: string; headers: Record<string, string>; body?: string })
   => Promise<{ status: number; json: any }>;
@@ -21,7 +21,6 @@ export interface DirectOptions {
 }
 
 const QUOTA_URL = 'https://cloudcode-pa.googleapis.com/v1internal:retrieveUserQuotaSummary';
-const MODEL_QUOTA_URL = 'https://cloudcode-pa.googleapis.com/v1internal:retrieveUserQuota';
 const TOKEN_URL = 'https://oauth2.googleapis.com/token';
 const USERINFO_URL = 'https://www.googleapis.com/oauth2/v2/userinfo';
 const SKEW_MS = 2 * 60_000;
@@ -103,22 +102,6 @@ export class DirectFetcher {
       Authorization: `Bearer ${access}`, 'Content-Type': 'application/json', 'User-Agent': ua }, body: '{}' });
   }
 
-  /**
-   * The direct summary carries only the Claude/GPT group; Gemini quota is per model (5h window only).
-   * Gemini group = lowest remaining fraction across gemini-* models, earliest reset.
-   */
-  private async geminiGroup(access: string, ua: string): Promise<Group | undefined> {
-    const r = await this.http(MODEL_QUOTA_URL, { method: 'POST', headers: {
-      Authorization: `Bearer ${access}`, 'Content-Type': 'application/json', 'User-Agent': ua }, body: '{}' });
-    if (r.status !== 200) return undefined;
-    const gem = ((r.json?.buckets ?? []) as any[]).filter(b => /^gemini-/.test(String(b.modelId)));
-    if (!gem.length) return undefined;
-    const remaining = Math.min(...gem.map(b => (typeof b.remainingFraction === 'number' ? b.remainingFraction : 0)));
-    const resets = gem.map(b => (b.resetTime ? Date.parse(b.resetTime) : NaN)).filter(Number.isFinite);
-    return { key: 'gemini', label: 'Gemini Models', buckets: [{ window: '5h', remaining,
-      ...(resets.length ? { resetTime: new Date(Math.min(...resets)) } : {}) }] };
-  }
-
   async fetch(p: Profile): Promise<AccountQuota> {
     const ua = `antigravity/${await this.version()} darwin/arm64`;
     const now = +this.now();
@@ -141,11 +124,8 @@ export class DirectFetcher {
       this.cache.delete(p.name);
       throw new Error(`HTTP ${r.status} from retrieveUserQuotaSummary`);
     }
+    // The direct API only exposes the Claude/GPT group; Gemini quota is visible via the hub only.
     const groups = fromQuotaSummary(r.json);
-    if (!groups.some(g => g.key === 'gemini')) {
-      const g = await this.geminiGroup(tok.access, ua).catch(() => undefined);
-      if (g) groups.unshift(g);
-    }
     const info = await this.http(USERINFO_URL, { method: 'GET', headers: { Authorization: `Bearer ${tok.access}` } }).catch(() => undefined);
     return { profile: p.name, email: info?.status === 200 ? info.json?.email : undefined,
       method: 'direct', fetchedAt: new Date(), groups };

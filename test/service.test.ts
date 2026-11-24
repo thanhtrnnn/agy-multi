@@ -25,24 +25,24 @@ function fetchers(o: { directFails?: boolean; hubFails?: boolean; hubDelay?: num
 const svc = (method: 'auto' | 'hub' | 'direct', f: ReturnType<typeof fetchers>) =>
   new QuotaService({ realHome: '/R', method: () => method, hub: f.hub, direct: f.direct, profiles: () => profiles });
 
-test('auto uses direct when it works and never starts hubs', async () => {
+test('auto uses the hub when it works and never calls direct', async () => {
   const f = fetchers();
   const r = await svc('auto', f).refresh();
-  assert.deepEqual(r.map(x => x.quota?.method), ['direct', 'direct', 'direct', 'direct']);
-  assert.equal(f.calls.hub, 0);
+  assert.deepEqual(r.map(x => x.quota?.method), ['hub', 'hub', 'hub', 'hub']);
+  assert.equal(f.calls.direct, 0);
 });
 
-test('auto falls back to hub per account when direct fails', async () => {
-  const f = fetchers({ directFails: true });
+test('auto falls back to direct per account when the hub fails', async () => {
+  const f = fetchers({ hubFails: true });
   const r = await svc('auto', f).refresh();
-  assert.deepEqual(r.map(x => x.quota?.method), ['hub', 'hub', 'hub', 'hub']);
+  assert.deepEqual(r.map(x => x.quota?.method), ['direct', 'direct', 'direct', 'direct']);
 });
 
 test('both failing reports both errors on the account, refresh still resolves', async () => {
   const f = fetchers({ directFails: true, hubFails: true });
   const r = await svc('auto', f).refresh();
   assert.equal(r.length, 4);
-  assert.equal(r[0].error, 'direct: direct boom; hub: hub boom');
+  assert.equal(r[0].error, 'hub: hub boom; direct: direct boom');
 });
 
 test('hub mode runs at most 2 hubs at once', async () => {

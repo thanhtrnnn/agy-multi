@@ -16,7 +16,8 @@ which account still has room before starting work. Antigravity IDE is out of sco
 - Two fetch methods in one extension, chosen by setting:
   - `hub`: start a short-lived `agy --hub` per account, call its local RPCs, stop it.
   - `direct`: read each account's token silently and call Google's quota API.
-  - `auto` (default): `direct`, falling back to `hub` per account on any error.
+  - `auto` (default): `hub`, falling back to `direct` per account on any error.
+    (Changed during build: the direct API only exposes the Claude/GPT group — Gemini quota is hub-only.)
 - Manual refresh command + periodic refresh (default 5 min).
 - Packaged as a `.vsix` installed into VSCode.
 

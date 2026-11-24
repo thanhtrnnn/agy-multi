@@ -87,9 +87,9 @@
           ],
           "default": "auto",
           "enumDescriptions": [
-            "Direct API, falling back to a short-lived agy hub per account",
-            "Start a short-lived `agy --hub` per account (includes Gemini weekly limit)",
-            "Call Google directly with each account's token (fast; Gemini shows 5h only)"
+            "Short-lived agy hub per account, falling back to the direct API if the hub fails",
+            "Start a short-lived `agy --hub` per account (Gemini + Claude/GPT, 5h + weekly)",
+            "Call Google directly with each account's token (fast, but Claude/GPT group only)"
           ],
           "description": "How quota is fetched."
         },

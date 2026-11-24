@@ -36,13 +36,16 @@ export class QuotaService {
   }
 
   private async one(p: Profile, method: Method): Promise<AccountResult> {
-    if (method === 'hub') return this.viaHub(p).then(quota => ({ profile: p.name, quota }), e => ({ profile: p.name, error: msg(e) }));
+    if (method === 'direct') {
+      return this.opts.direct.fetch(p).then(quota => ({ profile: p.name, quota }), e => ({ profile: p.name, error: msg(e) }));
+    }
+    // hub is complete (Gemini + Claude/GPT); direct only sees Claude/GPT, so it is the fallback
     try {
-      return { profile: p.name, quota: await this.opts.direct.fetch(p) };
-    } catch (de) {
-      if (method === 'direct') return { profile: p.name, error: msg(de) };
-      try { return { profile: p.name, quota: await this.viaHub(p) }; }
-      catch (he) { return { profile: p.name, error: `direct: ${msg(de)}; hub: ${msg(he)}` }; }
+      return { profile: p.name, quota: await this.viaHub(p) };
+    } catch (he) {
+      if (method === 'hub') return { profile: p.name, error: msg(he) };
+      try { return { profile: p.name, quota: await this.opts.direct.fetch(p) }; }
+      catch (de) { return { profile: p.name, error: `hub: ${msg(he)}; direct: ${msg(de)}` }; }
     }
   }
 

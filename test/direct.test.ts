@@ -68,24 +68,16 @@ test('persistent 401 rejects without leaking the token', async () => {
     (e: Error) => /HTTP 401/.test(e.message) && !e.message.includes('SECRET') && !e.message.includes('NEW'));
 });
 
-test('synthesizes a Gemini 5h group from per-model quota when the summary lacks it', async () => {
+test('direct mode reports only the groups the API returns (no guessed Gemini group)', async () => {
   const thirdOnly = { groups: summary.groups.filter((g: any) => !/^Gemini/.test(g.displayName)) };
-  const reset1 = '2026-11-24T10:00:00Z', reset2 = '2026-11-24T09:00:00Z';
+  const urls: string[] = [];
   const http: HttpFn = async (url) => {
+    urls.push(url);
     if (url.includes('userinfo')) return { status: 200, json: { email: 'e' } };
     if (url.endsWith('retrieveUserQuotaSummary')) return { status: 200, json: thirdOnly };
-    if (url.endsWith('retrieveUserQuota')) return { status: 200, json: { buckets: [
-      { modelId: 'gemini-4-neon-high', remainingFraction: 0.7, resetTime: reset1 },
-      { modelId: 'gemini-3.8-flash', remainingFraction: 0.4, resetTime: reset2 },
-      { modelId: 'claude-opus-5-5-high', remainingFraction: 0.1 },
-      { modelId: 'chat_20706', remainingFraction: 1 } ] } };
-    throw new Error('unexpected ' + url);
+    return { status: 200, json: { buckets: [{ modelId: 'gemini-2.5-flash', remainingFraction: 1 }] } };
   };
   const q = await base(http, tok(30 * 60_000)).fetch(profile);
-  assert.deepEqual(q.groups.map(g => g.key), ['gemini', 'thirdParty']);
-  const g = q.groups[0];
-  assert.equal(g.buckets.length, 1);
-  assert.equal(g.buckets[0].window, '5h');
-  assert.equal(g.buckets[0].remaining, 0.4);
-  assert.equal(g.buckets[0].resetTime?.toISOString(), new Date(reset2).toISOString());
+  assert.deepEqual(q.groups.map(g => g.key), ['thirdParty']);
+  assert.ok(!urls.some(u => u.endsWith('retrieveUserQuota')));
 });
