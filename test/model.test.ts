@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { fromQuotaSummary, fromUserStatus, level, formatBucket, bestAccount, AccountResult, Group } from '../src/model';
+import { fromQuotaSummary, fromUserStatus, level, formatBucket, bestAccount, statusSummary, AccountResult, Group } from '../src/model';
 
 const fx = (n: string) => JSON.parse(readFileSync(join(__dirname, 'fixtures', n), 'utf8'));
 const now = new Date('2026-11-24T08:00:00Z');
@@ -50,4 +50,34 @@ test('best account = highest 5h in group, tie broken by weekly, errors skipped',
   const rs = [acct('agy', 0.3, 1), acct('agy-2', 0.9, 0.2), acct('agy-3', 0.9, 0.8), { profile: 'agy-4', error: 'x' }];
   assert.deepEqual(bestAccount(rs, 'gemini'), { profile: 'agy-3', remaining: 0.9 });
   assert.equal(bestAccount([{ profile: 'agy', error: 'x' }], 'gemini'), undefined);
+});
+
+test('plan comes from the Google AI subscription tier when present', () => {
+  const json = { userStatus: { email: 'a@x', planStatus: { planInfo: { planName: 'Pro' } },
+    userTier: { id: 'g1-ultra-tier', name: 'Google AI Ultra' } } };
+  assert.equal(fromUserStatus(json).plan, 'Ultra');
+});
+
+const sacct = (profile: string, plan: string | undefined, gem5: number, tp5: number): AccountResult => ({
+  profile, quota: { profile, plan, method: 'hub', fetchedAt: new Date(0), groups: [
+    { key: 'gemini', label: 'Gemini Models', buckets: [{ window: '5h', remaining: gem5 }] },
+    { key: 'thirdParty', label: 'Claude and GPT models', buckets: [{ window: '5h', remaining: tp5 }] },
+  ] },
+});
+
+test('status bar text names the best account and its plan', () => {
+  const s = statusSummary([sacct('agy', 'Ultra', 0.9, 0.1), sacct('agy-2', 'Pro', 0.4, 1)], 'gemini');
+  assert.equal(s.text, '$(pulse) agy · Ultra · 5h 90%');
+});
+
+test('status bar tooltip has a row per account with plan and both groups', () => {
+  const s = statusSummary([sacct('agy', 'Ultra', 0.9, 0.1), sacct('agy-2', 'Pro', 0.4, 1),
+    { profile: 'agy-3', error: 'keychain locked' }], 'gemini');
+  assert.match(s.tooltip, /\| agy \| Ultra \| 90% \| 10% \|/);
+  assert.match(s.tooltip, /\| agy-2 \| Pro \| 40% \| 100% \|/);
+  assert.match(s.tooltip, /\| agy-3 \| keychain locked \|/);
+});
+
+test('status bar warns when no account has quota data', () => {
+  assert.equal(statusSummary([{ profile: 'agy', error: 'x' }], 'gemini').text, '$(warning) Agy quota');
 });

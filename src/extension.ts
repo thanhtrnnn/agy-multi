@@ -5,25 +5,13 @@ import { AccountsTree } from './tree';
 import { QuotaService, Method } from './service';
 import { HubFetcher } from './hub';
 import { DirectFetcher } from './direct';
-import { AccountResult, bestAccount } from './model';
+import { AccountResult, statusSummary } from './model';
 
 let service: QuotaService | undefined;
 
 function cfg() { return vscode.workspace.getConfiguration('agyQuota'); }
 
 function expand(p: string, home: string): string { return p.startsWith('~/') ? join(home, p.slice(2)) : p; }
-
-function statusText(results: AccountResult[], group: string): { text: string; tooltip: string } {
-  const label = group === 'gemini' ? 'Gemini' : 'Claude/GPT';
-  const lines = results.map(r => {
-    if (r.error) return `${r.profile}: error`;
-    const b = r.quota?.groups.find(g => g.key === group)?.buckets.find(x => x.window === '5h');
-    return `${r.profile}: ${b ? Math.round(b.remaining * 100) + '%' : '—'}`;
-  });
-  const best = bestAccount(results, group);
-  if (!best) return { text: '$(warning) Agy quota', tooltip: ['Agy quota unavailable', ...lines].join('\n') };
-  return { text: `$(pulse) ${best.profile} · 5h ${Math.round(best.remaining * 100)}%`, tooltip: [`${label} 5h remaining`, ...lines].join('\n') };
-}
 
 export function activate(ctx: vscode.ExtensionContext): void {
   const realHome = userInfo().homedir;
@@ -41,8 +29,9 @@ export function activate(ctx: vscode.ExtensionContext): void {
 
   const render = (results: AccountResult[]) => {
     tree.set(results);
-    const s = statusText(results, cfg().get<string>('statusBarGroup', 'gemini'));
-    status.text = s.text; status.tooltip = s.tooltip;
+    const s = statusSummary(results, cfg().get<string>('statusBarGroup', 'gemini'));
+    status.text = s.text;
+    status.tooltip = new vscode.MarkdownString(s.tooltip + '\n\n_Click to open the Agy Quota view_');
   };
   service.onDidChange(render);
 

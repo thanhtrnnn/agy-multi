@@ -34,7 +34,10 @@ export function fromQuotaSummary(json: any): Group[] {
 
 export function fromUserStatus(json: any): { email?: string; plan?: string } {
   const u = json?.userStatus ?? {};
-  return { email: u.email, plan: u.planStatus?.planInfo?.planName };
+  // userTier is the Google AI subscription (e.g. "Google AI Ultra"); planInfo.planName is
+  // Antigravity's own team tier and reads "Pro" even for Ultra subscribers.
+  const tier = typeof u.userTier?.name === 'string' ? u.userTier.name.replace(/^Google AI\s+/, '') : undefined;
+  return { email: u.email, plan: tier || u.planStatus?.planInfo?.planName };
 }
 
 export function level(f: number): 'ok' | 'warn' | 'low' {
@@ -70,4 +73,21 @@ export function bestAccount(results: AccountResult[], group: string): { profile:
     }
   }
   return best && { profile: best.profile, remaining: best.remaining };
+}
+
+const pct = (f: number | undefined) => (f === undefined ? '—' : `${Math.round(f * 100)}%`);
+
+/** Status bar text + markdown tooltip (one table row per account). */
+export function statusSummary(results: AccountResult[], group: string): { text: string; tooltip: string } {
+  const rows = results.map(r => r.error || !r.quota
+    ? `| ${r.profile} | ${(r.error ?? 'no data').replace(/\|/g, '/')} | | |`
+    : `| ${r.profile} | ${r.quota.plan ?? '—'} | ${pct(find(r, 'gemini', '5h'))} | ${pct(find(r, 'thirdParty', '5h'))} |`);
+  const best = bestAccount(results, group);
+  const head = best
+    ? `Most ${group === 'gemini' ? 'Gemini' : 'Claude/GPT'} 5h quota left: **${best.profile}**`
+    : 'Agy quota unavailable';
+  const tooltip = [head, '', '| Account | Plan | Gemini 5h | Claude/GPT 5h |', '|---|---|--:|--:|', ...rows].join('\n');
+  if (!best) return { text: '$(warning) Agy quota', tooltip };
+  const plan = results.find(r => r.profile === best.profile)?.quota?.plan;
+  return { text: ['$(pulse) ' + best.profile, plan, `5h ${pct(best.remaining)}`].filter(Boolean).join(' · '), tooltip };
 }
