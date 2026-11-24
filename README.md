@@ -20,3 +20,6 @@ Other settings: `agyQuota.refreshMinutes` (5), `agyQuota.agyPath` (`~/.local/bin
 
 ## Develop
 `npm test` · `npm run typecheck` · `npx tsx scripts/live-check.ts hub|direct` · `npm run package`
+
+## Dashboard
+Click the status bar item (bottom right) or the graph icon in the Agy Quota view to open the dashboard: one card per account with its plan, and ring gauges for 5h and weekly quota per model group. The account with the most quota left is highlighted.
