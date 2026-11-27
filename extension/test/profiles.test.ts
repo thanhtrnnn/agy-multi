@@ -49,6 +49,12 @@ test('windows: only the account currently in Credential Manager, named after the
   assert.deepEqual(ps.map(p => p.name), ['agy-3']);
   assert.equal(ps[0].isReal, true);
   assert.equal(ps[0].home, tmp);
+  // a running agy-3 session holds the slot: starting another agy would race it
+  assert.match(ps[0].skip!, /agy-3 is running/);
+  writeFileSync(join(lad, 'agy-multi', 'active.txt'), 'swapping:agy-2');
+  assert.equal(discoverProfiles(tmp, 'win32', lad)[0].name, 'agy-2');
+  writeFileSync(join(lad, 'agy-multi', 'active.txt'), 'agy');
+  assert.equal(discoverProfiles(tmp, 'win32', lad)[0].skip, undefined);
 });
 
 test('resolveAgy prefers the setting, then ~/.local/bin, then ~/.gemini/bin, then PATH', () => {

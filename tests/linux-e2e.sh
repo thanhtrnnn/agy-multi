@@ -31,7 +31,9 @@ main() { dbus-run-session -- sh -c "printf mainpw | gnome-keyring-daemon --unloc
   until dbus-send --session --print-reply --dest=org.freedesktop.DBus /org/freedesktop/DBus org.freedesktop.DBus.NameHasOwner string:org.freedesktop.secrets 2>/dev/null | grep -q true; do sleep 0.1; done
   agy $*"; }
 main login main@x.com
-agy-2 login two@x.com
+mkdir -p /tmp/rt/keyring && chmod 700 /tmp/rt && echo desktop > /tmp/rt/keyring/control
+XDG_RUNTIME_DIR=/tmp/rt agy-2 login two@x.com
+[ "$(cat /tmp/rt/keyring/control)" = desktop ] || fail "profile keyring touched the desktop keyring control socket"
 agy-3 login three@x.com
 [ "$(agy-2 whoami)" = two@x.com ]     || fail "agy-2 sees $(agy-2 whoami)"
 [ "$(agy-3 whoami)" = three@x.com ]   || fail "agy-3 sees $(agy-3 whoami)"

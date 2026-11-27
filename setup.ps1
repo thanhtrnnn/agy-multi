@@ -10,6 +10,8 @@ If scripts are blocked: powershell -ExecutionPolicy Bypass -File .\setup.ps1
 #>
 param([string[]]$Profiles = @(), [switch]$NoExtension, [switch]$Uninstall)
 $ErrorActionPreference = 'Stop'
+$Profiles = @($Profiles | ForEach-Object { $_ -split '[,\s]+' } | Where-Object { $_ })  # -File passes "2,3,4" as one string
+$OnWindows = [Environment]::OSVersion.Platform -eq 'Win32NT'
 $Repo = $PSScriptRoot
 $Bin = Join-Path $HOME '.local\bin'
 $State = Join-Path $env:LOCALAPPDATA 'agy-multi'
@@ -28,12 +30,20 @@ New-Item -ItemType Directory -Force -Path $Bin, $State | Out-Null
 Copy-Item -Force (Join-Path $Repo 'windows\agy-multi.ps1') $Bin
 Set-Content -NoNewline -Path (Join-Path $Bin 'agy-multi.cmd') -Value "@echo off`r`npowershell -NoProfile -ExecutionPolicy Bypass -File ""%~dp0agy-multi.ps1"" %*`r`n"
 
-$userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
-if (($userPath -split ';') -notcontains $Bin) {
-  [Environment]::SetEnvironmentVariable('Path', ($Bin + ';' + $userPath).TrimEnd(';'), 'User')
-  $env:Path = "$Bin;$env:Path"
-  Say "added $Bin to your user PATH (open a new terminal)"
+if ($OnWindows) {
+  # Read/write the raw registry value so entries like %JAVA_HOME% stay unexpanded.
+  $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment', $true)
+  $raw = [string]$key.GetValue('Path', '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+  if (($raw -split ';') -notcontains $Bin) {
+    $key.SetValue('Path', ($Bin + ';' + $raw).TrimEnd(';'), [Microsoft.Win32.RegistryValueKind]::ExpandString)
+    # broadcast the change so new terminals see it (setting any user variable does that)
+    [Environment]::SetEnvironmentVariable('AGY_MULTI_PATH_REFRESH', '1', 'User')
+    [Environment]::SetEnvironmentVariable('AGY_MULTI_PATH_REFRESH', $null, 'User')
+    Say "added $Bin to your user PATH (open a new terminal)"
+  }
+  $key.Close()
 }
+if (($env:Path -split [IO.Path]::PathSeparator) -notcontains $Bin) { $env:Path = $Bin + [IO.Path]::PathSeparator + $env:Path }
 
 $agy = @($env:AGY_BIN, (Join-Path $HOME '.gemini\bin\agy.exe'), (Join-Path $HOME '.local\bin\agy.exe')) | Where-Object { $_ -and (Test-Path $_) } | Select-Object -First 1
 if (-not $agy) { $g = Get-Command agy.exe -ErrorAction SilentlyContinue; if ($g) { $agy = $g.Source } }

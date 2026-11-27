@@ -16,7 +16,10 @@ account's is restored. Saved logins are encrypted with DPAPI (only your Windows 
 Rules: close every agy window before starting agy-N; while agy-N runs, plain `agy` and the
 Antigravity apps see account N.
 #>
-param([Parameter(Position = 0)][string]$Command = 'help', [Parameter(Position = 1, ValueFromRemainingArguments = $true)][string[]]$Rest = @())
+# No param() block on purpose: it would make this an advanced script, and PowerShell would bind agy's
+# own flags (-p, -v, -e, ...) to its common parameters instead of passing them to agy.
+$Command = if ($args.Count) { [string]$args[0] } else { 'help' }
+$Rest = @(if ($args.Count -gt 1) { $args[1..($args.Count - 1)] | ForEach-Object { [string]$_ } })
 $ErrorActionPreference = 'Stop'
 $OnWindows = [Environment]::OSVersion.Platform -eq 'Win32NT'
 if ($OnWindows) { Add-Type -AssemblyName System.Security }
@@ -94,22 +97,36 @@ public static class AgyCred {
 function TokenFile($name) { Join-Path $Tokens "$name.bin" }
 
 # Save the current gemini:* credentials as profile $name (DPAPI-encrypted, never printed).
+# The previous copy is kept as .bak, so even a bad save never loses the last good login.
 function Save-Creds($name) {
   $items = @([AgyCred]::List($Filter))
   $json = ConvertTo-Json -InputObject $items -Compress -Depth 3
   $enc = Protect-Bytes ([Text.Encoding]::UTF8.GetBytes($json))
-  $tmp = (TokenFile $name) + '.tmp'
-  [IO.File]::WriteAllBytes($tmp, $enc)
-  Move-Item -Force $tmp (TokenFile $name)
+  $f = TokenFile $name
+  [IO.File]::WriteAllBytes("$f.tmp", $enc)
+  if ([IO.File]::Exists($f)) { [IO.File]::Copy($f, "$f.bak", $true) }
+  [IO.File]::Copy("$f.tmp", $f, $true); [IO.File]::Delete("$f.tmp")
+}
+
+# Decrypt + parse profile $name's saved login. Throws on damage, BEFORE anything is changed.
+function Read-Creds($name) {
+  $f = TokenFile $name
+  if (-not [IO.File]::Exists($f)) { return @() }
+  $json = [Text.Encoding]::UTF8.GetString((Unprotect-Bytes ([IO.File]::ReadAllBytes($f))))
+  $arr = ConvertFrom-Json $json  # PS 5.1 returns the whole array as one object: foreach unrolls it
+  $items = @(foreach ($c in $arr) { if ($c) { $c } })
+  foreach ($c in $items) {
+    if (-not $c.Target -or $null -eq $c.Blob) { throw "saved login of $name is damaged" }
+    [void][Convert]::FromBase64String($c.Blob)
+  }
+  return $items
 }
 
 # Replace the current gemini:* credentials with profile $name's (none saved = signed out).
 function Restore-Creds($name) {
+  $items = Read-Creds $name
   foreach ($c in [AgyCred]::List($Filter)) { [AgyCred]::Delete($c.Target, $c.Type) }
-  $f = TokenFile $name
-  if (-not (Test-Path $f)) { return }
-  $json = [Text.Encoding]::UTF8.GetString((Unprotect-Bytes ([IO.File]::ReadAllBytes($f))))
-  foreach ($c in @(ConvertFrom-Json $json)) { if ($c) { [AgyCred]::Write($c.Target, $c.User, [uint32]$c.Type, [uint32]$c.Persist, $c.Blob) } }
+  foreach ($c in $items) { [AgyCred]::Write($c.Target, $c.User, [uint32]$c.Type, [uint32]$c.Persist, $c.Blob) }
 }
 
 function Get-Active { if (Test-Path $ActiveFile) { (Get-Content $ActiveFile -Raw).Trim() } else { 'agy' } }
@@ -123,13 +140,32 @@ function Find-Agy {
   throw 'agy not found (install the Antigravity CLI, or set AGY_BIN)'
 }
 
+# active.txt: agy | agy-N (N's login is in the slot) | swapping:agy-N / restoring:agy-N (mid-swap:
+# the slot holds no login worth saving; the main account's saved copy is fresh).
 function Repair {
   $a = Get-Active
-  if ($a -ne 'agy') {
+  if ($a -eq 'agy') { return }
+  if ($a -like 'swapping:*' -or $a -like 'restoring:*') {
+    Write-Host "agy-multi: an interrupted swap ($a); restoring the main account."
+  } else {
     Write-Host "agy-multi: last session of $a did not finish; saving its login and restoring the main account."
-    Save-Creds $a; Restore-Creds 'agy'; Set-Active 'agy'
+    Save-Creds $a
   }
+  Restore-Creds 'agy'; Set-Active 'agy'
 }
+
+# Only one swap at a time, and never while any agy runs (it holds the slot's login in memory).
+function Lock-Slot {
+  $mutex = New-Object Threading.Mutex($false, 'Local\agy-multi')
+  if (-not $mutex.WaitOne(0)) { $mutex.Dispose(); throw 'another agy-N session is running; only one profile at a time on Windows' }
+  $running = @(Get-Process -Name agy -ErrorAction SilentlyContinue)
+  if ($running) {
+    $mutex.ReleaseMutex(); $mutex.Dispose()
+    throw ("close all agy windows first (running pid: {0}); profiles swap the shared login slot" -f ($running.Id -join ', '))
+  }
+  return $mutex
+}
+function Unlock-Slot($mutex) { $mutex.ReleaseMutex(); $mutex.Dispose() }
 
 # Email agy logged during this session (profiles share one log folder, so older logs may be another account's).
 function Last-Email([datetime]$Since) {
@@ -143,15 +179,14 @@ function Last-Email([datetime]$Since) {
 function Invoke-Profile($n, $agyArgs) {
   $name = "agy-$n"
   if (-not (Test-Path (Join-Path $Bin "$name.cmd"))) { throw "profile $n not found (agy-multi add $n)" }
-  $mutex = New-Object Threading.Mutex($false, 'Local\agy-multi')
-  if (-not $mutex.WaitOne(0)) { throw 'another agy-N session is running; only one profile at a time on Windows' }
+  $mutex = Lock-Slot
   try {
-    $running = @(Get-Process -Name agy -ErrorAction SilentlyContinue)
-    if ($running) { throw ("close all agy windows first (running pid: {0}); profiles swap the shared login slot" -f ($running.Id -join ', ')) }
     $agy = Find-Agy
     Repair
     Save-Creds 'agy'
-    Restore-Creds $name
+    Set-Active "swapping:$name"
+    try { Restore-Creds $name }
+    catch { Restore-Creds 'agy'; Set-Active 'agy'; throw }
     Set-Active $name
     $start = Get-Date
     try {
@@ -159,13 +194,19 @@ function Invoke-Profile($n, $agyArgs) {
       $code = $LASTEXITCODE
     } finally {
       Save-Creds $name
-      $e = Last-Email $start
-      if ($e) { Set-Content -NoNewline -Path (Join-Path $State "$name.email") -Value $e }
-      Restore-Creds 'agy'
-      Set-Active 'agy'
+      Set-Active "restoring:$name"
+      try { $e = Last-Email $start; if ($e) { Set-Content -NoNewline -Path (Join-Path $State "$name.email") -Value $e } } catch { }
+      $others = @()
+      for ($i = 0; $i -lt 20; $i++) {  # agy's own children may take a moment to exit
+        $others = @(Get-Process -Name agy -ErrorAction SilentlyContinue)
+        if (-not $others) { break }
+        Start-Sleep -Milliseconds 500
+      }
+      if ($others) { Write-Warning ("agy is still running (pid {0}) with $name's login; close it, then run: agy-multi restore" -f ($others.Id -join ', ')) }
+      else { Restore-Creds 'agy'; Set-Active 'agy' }
     }
     exit $code
-  } finally { $mutex.ReleaseMutex(); $mutex.Dispose() }
+  } finally { Unlock-Slot $mutex }
 }
 
 function Profiles { Get-ChildItem (Join-Path $Bin 'agy-*.cmd') -ErrorAction SilentlyContinue | Where-Object { (Get-Content $_.FullName -Raw) -match 'agy-multi\.ps1" run ' } | ForEach-Object { $_.BaseName } | Sort-Object { [int]($_ -replace '\D', '0') } }
@@ -209,6 +250,6 @@ switch ($Command) {
     if ($env:Path -notlike "*$Bin*") { "  !!  $Bin is not on PATH (open a new terminal, or rerun setup.ps1)"; $bad++ }
     if ($bad) { "$bad problem(s)"; exit 1 } else { 'all good' }
   }
-  'restore' { Repair; 'main account restored' }
+  'restore' { $mx = Lock-Slot; try { Repair } finally { Unlock-Slot $mx }; 'main account restored' }
   default { Get-Help $PSCommandPath -Full | Out-String | Write-Host; if ($Command -ne 'help') { exit 2 } }
 }

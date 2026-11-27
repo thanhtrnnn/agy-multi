@@ -41,6 +41,9 @@ case "$1" in
          echo "OAuth: authenticated successfully as $2" > "$HOME/.gemini/antigravity-cli/log/cli-$(date +%Y%m%d_%H%M%S%N).log" ;;
   whoami) [ -f "$f" ] && base64 -d "$f" || echo "(none)" ;;
   refresh) printf %s "$2" | base64 > "$f" ;;
+  login2) printf %s "$2" | base64 > "$f"; printf %s "meta-$2" | base64 > "$FAKE_CRED_DIR/gemini%3Ameta" ;;
+  meta) base64 -d "$FAKE_CRED_DIR/gemini%3Ameta" 2>/dev/null || echo "(none)" ;;
+  echoargs) shift; echo "$@" ;;
 esac
 '@ | Set-Content -NoNewline $env:AGY_BIN
 chmod +x $env:AGY_BIN
@@ -84,7 +87,40 @@ finally { Stop-Process $p }
 if ((Agy whoami) -ne 'main@x.com') { Fail 'refusal touched the login' }
 Write-Host 'OK refuses to swap while agy runs'
 
-# 7. accounts + doctor
+# 7. agy's own flags reach agy (not eaten by PowerShell's common parameters)
+$echo = & $m run 2 echoargs -p "hello world" -v -e x
+if ("$echo" -ne '-p hello world -v -e x') { Fail "args reached agy as: $echo" }
+Write-Host 'OK agy flags pass through'
+
+# 8. several gemini:* credentials survive a round trip
+& $m run 2 login2 two@x.com | Out-Null
+if ((Agy meta) -ne '(none)') { Fail 'profile meta leaked into main slot' }
+if ("$(& $m run 2 meta)" -ne 'meta-two@x.com') { Fail 'second credential lost' }
+Write-Host 'OK multiple credentials'
+
+# 9. a damaged saved login never costs the main account or the saved file
+$bin3 = Join-Path $env:LOCALAPPDATA 'agy-multi/tokens/agy-3.bin'
+[IO.File]::WriteAllText($bin3, 'not json')
+try { & $m run 3 whoami; Fail 'ran with a damaged saved login' } catch { }
+if ((Agy whoami) -ne 'main@x.com') { Fail "main lost after failed swap: $(Agy whoami)" }
+if ((Get-Content (Join-Path $env:LOCALAPPDATA 'agy-multi/active.txt') -Raw) -ne 'agy') { Fail 'active not agy after failed swap' }
+if ([IO.File]::ReadAllText($bin3) -ne 'not json') { Fail 'damaged file was overwritten' }
+& $m restore | Out-Null
+if ((Agy whoami) -ne 'main@x.com') { Fail 'restore after failed swap lost main' }
+Write-Host 'OK failed swap keeps main and the saved file'
+
+# 10. restore refuses while agy runs
+Copy-Item /bin/sleep /tmp/agy -Force; $p = Start-Process /tmp/agy -ArgumentList 30 -PassThru
+try { & $m restore; Fail 'restore ran while agy was running' } catch { if ("$_" -notmatch 'close all agy windows') { throw } }
+finally { Stop-Process $p }
+Write-Host 'OK restore refuses while agy runs'
+
+# 11. setup.ps1 -Profiles given as one string (powershell -File passes "4,5" as a single argument)
+& /repo/setup.ps1 -Profiles '4,5' -NoExtension | Out-Null
+if (-not ((Test-Path (Join-Path $bin 'agy-4.cmd')) -and (Test-Path (Join-Path $bin 'agy-5.cmd')))) { Fail 'profiles 4,5 not created' }
+Write-Host 'OK -Profiles 4,5'
+
+# 12. accounts + doctor
 $acc = (& $m accounts) -join "`n"
 if ($acc -notmatch 'agy-2\s+two@x.com' -or $acc -notmatch 'agy-3\s+three@x.com') { Fail "accounts:`n$acc" }
 & $m doctor

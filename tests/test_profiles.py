@@ -77,6 +77,45 @@ class LinuxHome(Base):
         # a new password could never open the existing keyring: leave it missing for doctor to report
         self.assertFalse((self.real / ".local/state/agy-multi/keyring/2").exists())
 
+    def test_symlinked_cli_dir_never_moves_real_conversations(self):
+        m = load(self.real)
+        (self.real / ".gemini/antigravity-cli/history.jsonl").write_text("real history\n")
+        (self.real / ".gemini/antigravity-cli/conversations/c1").write_text("x")
+        pg = self.real / ".agy-homes/2/.gemini"
+        pg.mkdir(parents=True)
+        os.symlink(str(self.real / ".gemini/antigravity-cli"), str(pg / "antigravity-cli"))  # old hand-made layout
+        m.cmd_sync()
+        rc = self.real / ".gemini/antigravity-cli"
+        self.assertFalse((rc / "conversations").is_symlink())
+        self.assertTrue((rc / "conversations/c1").exists())
+        self.assertEqual((rc / "history.jsonl").read_text(), "real history\n")
+        self.assertEqual([p for p in os.listdir(rc) if "local-bak" in p], [])
+        self.assertFalse((pg / "antigravity-cli").is_symlink())
+
+    def test_relative_gemini_symlink_is_replaced_not_followed(self):
+        m = load(self.real)
+        (self.real / ".gemini/antigravity-cli/history.jsonl").write_text("real\n")
+        h = self.real / ".agy-homes/2"
+        h.mkdir(parents=True)
+        os.symlink("../../.gemini", str(h / ".gemini"))
+        m.cmd_sync()
+        self.assertFalse((h / ".gemini").is_symlink())
+        self.assertEqual((self.real / ".gemini/antigravity-cli/history.jsonl").read_text(), "real\n")
+        self.assertFalse((self.real / ".gemini/antigravity-cli/conversations").is_symlink())
+
+    def test_summaries_cache_is_per_profile_and_never_moved_aside(self):
+        # agy rewrites jetbox_summaries_proto.pb by replacing the file, so a shared link would be
+        # turned into a real file on every save and moved aside by every sync
+        m = load(self.real)
+        m.cmd_sync(["2"])
+        f = self.real / ".agy-homes/2/.gemini/antigravity-cli/jetbox_summaries_proto.pb"
+        if f.is_symlink():
+            f.unlink()
+        f.write_text("profile cache")
+        m.cmd_sync()
+        self.assertEqual(f.read_text(), "profile cache")
+        self.assertEqual([p for p in os.listdir(f.parent) if "local-bak" in p], [])
+
     def test_library_is_not_special_on_linux(self):
         m = load(self.real)
         m.cmd_sync(["2"])
@@ -143,6 +182,27 @@ class LinuxHome(Base):
         for i in range(30):
             (hub / ("cli-20261128_%06d.log" % i)).write_text("Auth succeeded\n")
         self.assertEqual(m.last_login(self.real)[0], "new@x.com")
+
+
+class MacKeychain(Base):
+    def test_sync_never_touches_keychains_while_login_keychain_is_locked(self):
+        m = load(self.real, "Darwin")
+        calls = []
+        m.keychain_unlocked = lambda path: False
+        orig = m.subprocess.run
+        m.subprocess.run = lambda *a, **k: calls.append(a)
+        try:
+            m.ensure_keychain(self.real / ".agy-homes/2")
+        finally:
+            m.subprocess.run = orig
+        self.assertEqual(calls, [])
+
+    def test_kc_unlocked_command_exit_code(self):
+        m = load(self.real, "Darwin")
+        m.keychain_unlocked = lambda path: True
+        self.assertEqual(m.main(["agy-profiles", "kc-unlocked"]), 0)
+        m.keychain_unlocked = lambda path: False
+        self.assertEqual(m.main(["agy-profiles", "kc-unlocked"]), 1)
 
 
 class MacMirrorSpec(Base):

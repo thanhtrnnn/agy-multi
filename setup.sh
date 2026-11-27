@@ -50,6 +50,7 @@ for f in agy-profile agy-profiles agy-profiles-sync agy-accounts; do
     mkdir -p "$backup"; mv "$t" "$backup/"; echo "    backed up old $f -> $backup/"
   fi
 done
+rm -f "$bin/agy-profiles" "$bin/agy-profile"  # never write through a symlink into someone else's file
 cp "$repo/profiles/agy-profiles" "$repo/profiles/agy-profile" "$bin/"
 chmod 755 "$bin/agy-profiles" "$bin/agy-profile"
 ln -sf agy-profiles "$bin/agy-profiles-sync"
@@ -102,8 +103,8 @@ for rc in "$real/.zshrc" "$real/.bashrc" "$real/.profile"; do
   cat >> "$rc" <<'EOF'
 
 # >>> agy-multi >>>
-case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) [ -z "${AGY_REAL_HOME:-}" ] && PATH="$HOME/.local/bin:$PATH" ;; esac
-[ -n "${AGY_REAL_HOME:-}" ] && PATH="$AGY_REAL_HOME/.agy-homes/.shims:$AGY_REAL_HOME/.local/bin:$PATH"
+if [ -n "${AGY_REAL_HOME:-}" ]; then PATH="$AGY_REAL_HOME/.agy-homes/.shims:$AGY_REAL_HOME/.local/bin:$PATH"
+else case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) PATH="$HOME/.local/bin:$PATH" ;; esac; fi
 # <<< agy-multi <<<
 EOF
   echo "    updated $rc"

@@ -55,8 +55,9 @@ MIRROR = {
 }
 GEMINI_SHARED = ["config", "GEMINI.md", "skills", "bin"]
 CLI_SHARED_DIRS = ["skills", "bin", "conversations", "brain", "annotations", "implicit", "presence"]
+# not jetbox_summaries_proto.pb: agy saves it by replacing the file, which would break a shared link
 CLI_SHARED_FILES = ["history.jsonl", "conversation_summaries.db", "conversation_summaries.db-wal",
-                    "conversation_summaries.db-shm", "jetbox_summaries_proto.pb"]
+                    "conversation_summaries.db-shm"]
 CACHE_SHARED_FILES = ["conversation_metadata.json", "last_conversations.json", "default_project_id.txt"]
 UNION_KEYS = {"trustedWorkspaces"}
 MISSING = object()
@@ -85,6 +86,10 @@ def profile_dirs():
 
 def link(dst, target, must_exist=False):
     """Make dst a symlink to target, moving aside anything real in the way."""
+    if not dst.is_symlink() and os.path.realpath(str(dst)) == os.path.realpath(str(target)):
+        # dst IS the real thing (reached through a symlinked parent): never move it
+        log("refusing to replace %s: it resolves to %s" % (dst, target))
+        return
     if dst.is_symlink():
         if os.readlink(dst) == str(target):
             return
@@ -131,21 +136,29 @@ def mirror(src, dst, spec):
             d.unlink()
 
 
+def real_dir(d):
+    """d must be a real directory of the profile: a symlink here would lead writes into the real home."""
+    if d.is_symlink():
+        d.unlink()
+        log("replaced symlink %s with a profile directory" % d)
+    d.mkdir(parents=True, exist_ok=True)
+
+
 def build_home(home):
+    real_dir(home / ".gemini")  # before mirror(): it only prunes absolute links
     mirror(REAL, home, MIRROR)
     rg, pg = REAL / ".gemini", home / ".gemini"
-    pg.mkdir(exist_ok=True)
     for n in GEMINI_SHARED:
         link(pg / n, rg / n, must_exist=True)
     rc, pc = rg / "antigravity-cli", pg / "antigravity-cli"
     rc.mkdir(parents=True, exist_ok=True)
-    pc.mkdir(exist_ok=True)
+    real_dir(pc)
     for n in CLI_SHARED_DIRS:
         (rc / n).mkdir(exist_ok=True)
         link(pc / n, rc / n)
     for n in CLI_SHARED_FILES:
         link(pc / n, rc / n)  # dangling is fine: writes land in the real file
-    (pc / "cache").mkdir(exist_ok=True)
+    real_dir(pc / "cache")
     (rc / "cache").mkdir(exist_ok=True)
     for n in CACHE_SHARED_FILES:
         link(pc / "cache" / n, rc / "cache" / n)
@@ -164,6 +177,9 @@ def ensure_keychain(home):
     kdir.mkdir(parents=True, exist_ok=True)
     kc = kdir / "login.keychain-db"
     if kc.exists():
+        return
+    if not keychain_unlocked(REAL_KC):  # querying a locked keychain pops a password dialog
+        log("login keychain locked: not creating %s yet" % kc)
         return
     pw = secrets.token_hex(24)
     subprocess.run([SECURITY, "add-generic-password", "-U", "-s", KC_SERVICE, "-a", home.name,
@@ -286,6 +302,10 @@ def sync_settings(homes, state):
 # ---------------------------------------------------------------- commands
 
 def cmd_sync(names=()):
+    import fcntl
+    STATE_DIR.mkdir(parents=True, exist_ok=True)
+    lock = open(str(STATE_DIR / "sync.lock"), "w")
+    fcntl.flock(lock, fcntl.LOCK_EX)  # launcher + background sync may run at once
     HOMES.mkdir(exist_ok=True)
     for n in names:
         (HOMES / n).mkdir(exist_ok=True)
@@ -511,6 +531,8 @@ def main(argv):
         return cmd_doctor()
     elif cmd == "autosync":
         cmd_autosync()
+    elif cmd == "kc-unlocked":  # macOS, for agy-profile: is the login keychain unlocked? (no UI)
+        return 0 if keychain_unlocked(Path(args[0]) if args else REAL_KC) else 1
     else:
         print(__doc__.strip())
         return 0 if cmd in ("help", "-h", "--help") else 2

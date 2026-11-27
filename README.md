@@ -83,9 +83,9 @@ It fetches quota by starting a short-lived `agy --hub` per account (2 at a time)
 
 - macOS looks keychains up through `$HOME`, so `~/.agy-homes/N/Library/Keychains/login.keychain-db` (a real file, created by `agy-profiles`) is that profile's only keychain. Its random password is stored in your login keychain (`agy-profile-keychain` / `N`); `agy-N` unlocks it before starting agy, because a locked keychain makes agy pop a password dialog.
 - Linux's Secret Service is per *session*, not per home, so `agy-N` starts agy inside a private D-Bus session (`dbus-run-session`) with its own `gnome-keyring-daemon`, whose keyring lives in `~/.agy-homes/N/.local/share/keyrings` (password in `~/.local/state/agy-multi/keyring/N`, mode 600). `AGY_MULTI_NO_KEYRING=1` skips the keyring: agy then can't reach any keyring and keeps its login in a file in the profile's home.
-- `~/.agy-homes/N/.gemini` is a real directory whose conversations, brain, history, skills and config link back to `~/.gemini`. `settings.json` is merged across all profiles (newest change wins; `trustedWorkspaces` is unioned) on every launch and every 5 minutes (LaunchAgent `local.agy-multi.sync` / systemd user timer `agy-multi-sync`).
+- `~/.agy-homes/N/.gemini` is a real directory whose conversations, brain, history, skills and config link back to `~/.gemini` (the summaries cache `jetbox_summaries_proto.pb` stays per profile: agy rewrites it by replacing the file). `settings.json` is merged across all profiles (newest change wins; `trustedWorkspaces` is unioned) on every launch and every 5 minutes (LaunchAgent `local.agy-multi.sync` / systemd user timer `agy-multi-sync`).
 
-**Windows.** agy keeps its login in Windows Credential Manager (`gemini:antigravity`), one slot per Windows user, independent of `%USERPROFILE%`. `agy-N.cmd` therefore swaps the slot: it refuses to start while any `agy.exe` runs, saves the main account's `gemini:*` credentials, puts profile N's in place, runs agy, then saves N's (possibly refreshed) login and restores the main account. Saved logins are encrypted with DPAPI in `%LOCALAPPDATA%\agy-multi\tokens`. While `agy-N` runs, plain `agy` and the Antigravity apps also see account N.
+**Windows.** agy keeps its login in Windows Credential Manager (`gemini:antigravity`), one slot per Windows user, independent of `%USERPROFILE%`. `agy-N.cmd` therefore swaps the slot: it refuses to start while any `agy.exe` runs, saves the main account's `gemini:*` credentials, puts profile N's in place, runs agy, then saves N's (possibly refreshed) login and restores the main account. Saved logins are encrypted with DPAPI in `%LOCALAPPDATA%\agy-multi\tokens` (the previous copy is kept as `.bak`); a damaged saved login stops the swap before anything is changed. While `agy-N` runs, plain `agy` and the Antigravity apps also see account N, and the quota extension pauses (it would otherwise start another agy on N's login). Arguments are passed to agy as-is, except that Windows PowerShell 5.1 drops empty arguments and mangles embedded `"`.
 
 ## Things that were tried and rejected
 
@@ -97,7 +97,8 @@ It fetches quota by starting a short-lived `agy --hub` per account (2 at a time)
 - **A keychain password dialog appeared (macOS)**: cancel it. Run `agy-profiles doctor`. Dialogs come from a locked keychain; `agy-N` always unlocks first, so it usually means your login keychain itself is locked.
 - **`doctor` says two profiles have the same account**: you signed in the same Google account twice. Run `agy-N`, `/logout`, sign in with the right account.
 - **Linux: "keyring password missing"**: follow the command `doctor` prints (resets that profile's keyring; sign in again).
-- **Windows: wrong account in plain `agy`**: a session did not finish. Run `agy-multi restore`.
+- **Windows: wrong account in plain `agy`**: a session did not finish (closed window), or agy was still running when agy-N exited (you'll have seen a warning). Close every agy window, then `agy-multi restore`.
+- **Windows: "close all agy windows first"** although none are open: the quota extension briefly runs `agy --hub` every few minutes; try again a few seconds later.
 
 ## Development
 
@@ -105,5 +106,5 @@ It fetches quota by starting a short-lived `agy --hub` per account (2 at a time)
 python3 -m unittest discover -s tests        # profile manager
 sh tests/linux-e2e.sh                        # Linux end-to-end in Docker
 sh tests/windows-e2e.sh                      # Windows swap flow with pwsh in Docker
-cd extension && npm ci && npm test           # extension (61 tests)
+cd extension && npm ci && npm test           # extension
 ```

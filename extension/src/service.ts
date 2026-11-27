@@ -37,6 +37,7 @@ export class QuotaService {
   }
 
   private async one(p: Profile, method: Method): Promise<AccountResult> {
+    if (p.skip) return { profile: p.name, error: p.skip };
     const mac = (this.opts.platform ?? process.platform) === 'darwin';
     if (method === 'direct' && !mac) return { profile: p.name, error: 'direct mode is macOS-only; use hub' };
     if (!mac) method = 'hub';

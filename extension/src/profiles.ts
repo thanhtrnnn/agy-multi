@@ -10,6 +10,8 @@ export interface Profile {
   unlockAccount?: string;
   /** Linux: start agy through this agy-N launcher (it sets up the profile's private keyring) */
   launcher?: string;
+  /** do not fetch; show this instead (Windows: an agy-N session holds the shared login slot) */
+  skip?: string;
 }
 
 const keychainOf = (home: string) => join(home, 'Library/Keychains/login.keychain-db');
@@ -22,10 +24,13 @@ const keychainOf = (home: string) => join(home, 'Library/Keychains/login.keychai
 export function discoverProfiles(realHome: string, platform: string = process.platform,
   localAppData: string | undefined = process.env.LOCALAPPDATA): Profile[] {
   if (platform === 'win32') {
-    let name = 'agy';
-    try { if (localAppData) name = readFileSync(join(localAppData, 'agy-multi', 'active.txt'), 'utf8').trim() || 'agy'; }
+    let active = 'agy';
+    try { if (localAppData) active = readFileSync(join(localAppData, 'agy-multi', 'active.txt'), 'utf8').trim() || 'agy'; }
     catch { /* no agy-multi state: main account */ }
-    return [{ name, home: realHome, keychain: '', isReal: true }];
+    const name = active.replace(/^(swapping|restoring):/, '');
+    // Starting `agy --hub` now would share agy-N's login mid-session and race its swap-back.
+    const skip = active === 'agy' ? undefined : `${name} is running; quota is shown again after it exits`;
+    return [{ name, home: realHome, keychain: '', isReal: true, ...(skip ? { skip } : {}) }];
   }
   const profiles: Profile[] = [{ name: 'agy', home: realHome, keychain: keychainOf(realHome), isReal: true }];
   const root = join(realHome, '.agy-homes');

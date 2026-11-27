@@ -84,3 +84,11 @@ test('direct and the auto fallback are macOS-only (they read the macOS keychain)
   assert.match((await mk('auto').refresh())[0].error!, /^hub boom$/);
   assert.equal(f.calls.direct, 0);
 });
+
+test('a profile marked skip is reported, never fetched', async () => {
+  const f = fetchers();
+  const r = await new QuotaService({ realHome: '/R', method: () => 'hub', hub: f.hub, direct: f.direct,
+    profiles: () => [{ ...profiles[0], skip: 'agy-2 is running' }] }).refresh();
+  assert.equal(r[0].error, 'agy-2 is running');
+  assert.equal(f.calls.hub + f.calls.direct, 0);
+});
