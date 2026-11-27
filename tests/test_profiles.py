@@ -1,0 +1,160 @@
+"""Unit tests for profiles/agy-profiles (Linux mode: no keychain, no launchctl). Run: python3 -m unittest discover -s tests"""
+import importlib.machinery
+import importlib.util
+import json
+import os
+import tempfile
+import unittest
+from pathlib import Path
+
+SCRIPT = Path(__file__).resolve().parent.parent / "profiles" / "agy-profiles"
+
+
+def load(real, system="Linux"):
+    os.environ["AGY_MULTI_REAL_HOME"] = str(real)
+    os.environ["AGY_MULTI_SYSTEM"] = system
+    loader = importlib.machinery.SourceFileLoader("agy_profiles_%d" % id(real), str(SCRIPT))
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    mod = importlib.util.module_from_spec(spec)
+    loader.exec_module(mod)
+    return mod
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self.real = Path(tempfile.mkdtemp())
+        for d in [".gemini/antigravity-cli/conversations", ".gemini/config", ".ssh", ".local/share/keyrings",
+                  ".local/share/fonts", ".local/bin", "Library/Keychains", "Library/Preferences", "code"]:
+            (self.real / d).mkdir(parents=True)
+        (self.real / ".gitconfig").write_text("[user]\n")
+        (self.real / ".gemini/antigravity-cli/settings.json").write_text(json.dumps({"model": "a"}))
+
+    def tearDown(self):
+        os.environ.pop("AGY_MULTI_REAL_HOME", None)
+        os.environ.pop("AGY_MULTI_SYSTEM", None)
+
+
+class LinuxHome(Base):
+    def test_add_builds_shadow_home_and_launcher(self):
+        m = load(self.real)
+        m.cmd_add(["2"])
+        h = self.real / ".agy-homes/2"
+        self.assertTrue((h / ".ssh").is_symlink())
+        self.assertTrue((h / ".gitconfig").is_symlink())
+        self.assertTrue((h / "code").is_symlink())
+        # .local is a real dir so that the keyring dir can be the profile's own
+        self.assertFalse((h / ".local").is_symlink())
+        self.assertFalse((h / ".local/share").is_symlink())
+        self.assertTrue((h / ".local/share/fonts").is_symlink())
+        self.assertTrue((h / ".local/bin").is_symlink())
+        kr = h / ".local/share/keyrings"
+        self.assertTrue(kr.is_dir() and not kr.is_symlink())
+        self.assertEqual(oct(kr.stat().st_mode & 0o777), "0o700")
+        # conversations shared, .gemini itself per profile
+        self.assertFalse((h / ".gemini").is_symlink())
+        self.assertTrue((h / ".gemini/antigravity-cli/conversations").is_symlink())
+        self.assertTrue((h / ".gemini/config").is_symlink())
+        # keyring password, private
+        pw = self.real / ".local/state/agy-multi/keyring/2"
+        self.assertEqual(oct(pw.stat().st_mode & 0o777), "0o600")
+        self.assertEqual(len(pw.read_text()), 48)
+        # launcher symlink
+        self.assertEqual(os.readlink(self.real / ".local/bin/agy-2"), "agy-profile")
+
+    def test_keyring_password_is_stable_across_syncs(self):
+        m = load(self.real)
+        m.cmd_add(["2"])
+        pw = (self.real / ".local/state/agy-multi/keyring/2").read_text()
+        m.cmd_sync()
+        self.assertEqual((self.real / ".local/state/agy-multi/keyring/2").read_text(), pw)
+
+    def test_lost_keyring_password_is_not_silently_replaced(self):
+        m = load(self.real)
+        m.cmd_add(["2"])
+        (self.real / ".agy-homes/2/.local/share/keyrings/login.keyring").write_text("x")
+        (self.real / ".local/state/agy-multi/keyring/2").unlink()
+        m.cmd_sync()
+        # a new password could never open the existing keyring: leave it missing for doctor to report
+        self.assertFalse((self.real / ".local/state/agy-multi/keyring/2").exists())
+
+    def test_library_is_not_special_on_linux(self):
+        m = load(self.real)
+        m.cmd_sync(["2"])
+        self.assertTrue((self.real / ".agy-homes/2/Library").is_symlink())
+
+    def test_removed_real_entries_are_pruned(self):
+        m = load(self.real)
+        m.cmd_sync(["2"])
+        (self.real / "code").rmdir()
+        m.cmd_sync()
+        self.assertFalse(os.path.lexists(self.real / ".agy-homes/2/code"))
+
+    def test_settings_merge_newest_change_wins_and_trusted_workspaces_union(self):
+        m = load(self.real)
+        m.cmd_sync(["2"])
+        real_s = self.real / ".gemini/antigravity-cli/settings.json"
+        prof_s = self.real / ".agy-homes/2/.gemini/antigravity-cli/settings.json"
+        self.assertEqual(json.loads(prof_s.read_text())["model"], "a")
+        real_s.write_text(json.dumps({"model": "a", "trustedWorkspaces": ["/x"]}))
+        prof_s.write_text(json.dumps({"model": "b", "trustedWorkspaces": ["/y"]}))
+        os.utime(prof_s, (2e9, 2e9))
+        m.cmd_sync()
+        for f in (real_s, prof_s):
+            d = json.loads(f.read_text())
+            self.assertEqual(d["model"], "b")
+            self.assertEqual(sorted(d["trustedWorkspaces"]), ["/x", "/y"])
+
+    def test_bad_names_rejected(self):
+        m = load(self.real)
+        for bad in [".x", "a/b", ""]:
+            with self.assertRaises(SystemExit):
+                m.cmd_add([bad])
+
+    def test_git_shim_strips_launcher_override(self):
+        m = load(self.real)
+        m.cmd_sync(["2"])
+        shim = (self.real / ".agy-homes/.shims/git-credential-real").read_text()
+        self.assertIn("-u GIT_CONFIG_COUNT", shim)
+        self.assertIn('HOME="$real"', shim)
+        self.assertIn('DBUS_SESSION_BUS_ADDRESS="$dbus"', shim)
+
+    def test_accounts_reads_logs(self):
+        m = load(self.real)
+        m.cmd_sync(["2"])
+        log = self.real / ".agy-homes/2/.gemini/antigravity-cli/log"
+        log.mkdir(parents=True)
+        (log / "cli-20261127_101010.log").write_text("x\nOAuth: authenticated successfully as b@x.com\n")
+        self.assertEqual(m.last_login(self.real / ".agy-homes/2")[0], "b@x.com")
+        self.assertEqual(m.last_login(self.real)[0], "(never signed in)")
+
+    def test_accounts_uses_newest_log_of_any_agy_app_dir(self):
+        m = load(self.real)
+        cli = self.real / ".gemini/antigravity-cli/log"
+        mon = self.real / ".gemini/antigravity-ide/log"
+        for d in (cli, mon):
+            d.mkdir(parents=True)
+        (cli / "cli-20261124_000000.log").write_text("authenticated successfully as old@x.com\n")
+        (mon / "cli-20261127_000000.log").write_text("authenticated successfully as new@x.com\n")
+        os.utime(cli / "cli-20261124_000000.log", (1e9, 1e9))
+        self.assertEqual(m.last_login(self.real)[0], "new@x.com")
+        # the quota monitor's hub logs never name the account: they must not hide older sign-ins
+        hub = self.real / ".gemini/antigravity-monitor/log"
+        hub.mkdir(parents=True)
+        for i in range(30):
+            (hub / ("cli-20261128_%06d.log" % i)).write_text("Auth succeeded\n")
+        self.assertEqual(m.last_login(self.real)[0], "new@x.com")
+
+
+class MacMirrorSpec(Base):
+    def test_keychains_never_linked_on_macos(self):
+        m = load(self.real, "Darwin")
+        h = self.real / ".agy-homes/2"
+        m.mirror(m.REAL, h, m.MIRROR)  # build_home minus the keychain creation
+        self.assertFalse((h / "Library").is_symlink())
+        self.assertTrue((h / "Library/Preferences").is_symlink())
+        self.assertFalse(os.path.lexists(h / "Library/Keychains"))
+        self.assertTrue((h / ".local").is_symlink())
+
+
+if __name__ == "__main__":
+    unittest.main()
