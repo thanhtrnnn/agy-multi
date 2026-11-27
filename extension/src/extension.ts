@@ -1,10 +1,10 @@
 import * as vscode from 'vscode';
 import { userInfo } from 'node:os';
-import { join } from 'node:path';
 import { AccountsTree } from './tree';
 import { QuotaService, Method } from './service';
 import { HubFetcher } from './hub';
 import { DirectFetcher } from './direct';
+import { resolveAgy } from './profiles';
 import { AccountResult, bestAccount, statusSummary } from './model';
 import { dashboardHtml } from './dashboard';
 import { History, hoverSvg, insights } from './insights';
@@ -14,14 +14,13 @@ let service: QuotaService | undefined;
 
 function cfg() { return vscode.workspace.getConfiguration('agyQuota'); }
 
-function expand(p: string, home: string): string { return p.startsWith('~/') ? join(home, p.slice(2)) : p; }
 
 export function activate(ctx: vscode.ExtensionContext): void {
   const realHome = userInfo().homedir;
-  const agyPath = () => expand(cfg().get<string>('agyPath', '~/.local/bin/agy'), realHome);
+  const agyPath = () => resolveAgy(cfg().get<string>('agyPath', ''), realHome);
   const hub = new HubFetcher({ agyPath: agyPath(), realHome });
   const direct = new DirectFetcher({ agyPath: agyPath(), realHome });
-  service = new QuotaService({ realHome, method: () => cfg().get<Method>('method', 'auto'), hub, direct });
+  service = new QuotaService({ realHome, method: () => cfg().get<Method>('method', 'hub'), hub, direct });
 
   const tree = new AccountsTree();
   const view = vscode.window.createTreeView('agyQuota.accounts', { treeDataProvider: tree });

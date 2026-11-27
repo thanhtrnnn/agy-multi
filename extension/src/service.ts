@@ -11,6 +11,7 @@ export interface ServiceOptions {
   direct: Fetcher;
   profiles?: () => Profile[];
   hubConcurrency?: number;
+  platform?: string;
 }
 
 const msg = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -36,6 +37,9 @@ export class QuotaService {
   }
 
   private async one(p: Profile, method: Method): Promise<AccountResult> {
+    const mac = (this.opts.platform ?? process.platform) === 'darwin';
+    if (method === 'direct' && !mac) return { profile: p.name, error: 'direct mode is macOS-only; use hub' };
+    if (!mac) method = 'hub';
     if (method === 'direct') {
       return this.opts.direct.fetch(p).then(quota => ({ profile: p.name, quota }), e => ({ profile: p.name, error: msg(e) }));
     }

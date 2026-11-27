@@ -2,7 +2,7 @@
   "name": "agy-quota-monitor",
   "displayName": "Agy Quota Monitor",
   "description": "Remaining Antigravity quota for every agy account on this Mac",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "publisher": "local",
   "license": "UNLICENSED",
   "engines": {
@@ -96,13 +96,13 @@
             "hub",
             "direct"
           ],
-          "default": "auto",
+          "default": "hub",
           "enumDescriptions": [
-            "Short-lived agy hub per account, falling back to the direct API if the hub fails",
-            "Start a short-lived `agy --hub` per account (Gemini + Claude/GPT, 5h + weekly)",
-            "Call Google directly with each account's token (fast, but Claude/GPT group only)"
+            "Hub, falling back to the direct API if the hub fails (macOS only). See the warning on direct.",
+            "Recommended. Start a short-lived `agy --hub` per account: agy itself talks to Google (Gemini + Claude/GPT, 5h + weekly).",
+            "macOS only. The extension calls Google's private quota API with agy's token, identifying as Antigravity. Google suspends accounts that use Antigravity sign-in from third-party tools; use at your own risk. Claude/GPT group only."
           ],
-          "description": "How quota is fetched."
+          "markdownDescription": "How quota is fetched. **hub** (default) lets agy make every request. **direct**/**auto** make the extension call Google with agy's token, which Google's terms forbid for third-party tools (account suspensions have been reported)."
         },
         "agyQuota.refreshMinutes": {
           "type": "number",
@@ -112,8 +112,8 @@
         },
         "agyQuota.agyPath": {
           "type": "string",
-          "default": "~/.local/bin/agy",
-          "description": "Path to the agy CLI."
+          "default": "",
+          "description": "Path to the agy CLI. Empty = ~/.local/bin/agy, then ~/.gemini/bin/agy(.exe), then agy on PATH."
         },
         "agyQuota.statusBarGroup": {
           "type": "string",
@@ -130,5 +130,9 @@
         }
       }
     }
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/thanhtrnnn/agy-multi"
   }
 }

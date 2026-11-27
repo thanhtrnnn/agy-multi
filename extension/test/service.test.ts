@@ -75,3 +75,12 @@ test('dispose disposes the hub fetcher', () => {
   svc('hub', f).dispose();
   assert.equal(f.hub.disposed, true);
 });
+
+test('direct and the auto fallback are macOS-only (they read the macOS keychain)', async () => {
+  const f = fetchers({ hubFails: true });
+  const mk = (method: 'auto' | 'direct') => new QuotaService({ realHome: '/R', method: () => method, hub: f.hub, direct: f.direct,
+    profiles: () => profiles.slice(0, 1), platform: 'linux' });
+  assert.match((await mk('direct').refresh())[0].error!, /direct mode is macOS-only/);
+  assert.match((await mk('auto').refresh())[0].error!, /^hub boom$/);
+  assert.equal(f.calls.direct, 0);
+});

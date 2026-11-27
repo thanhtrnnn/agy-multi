@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { discoverProfiles } from '../src/profiles';
+import { discoverProfiles, resolveAgy } from '../src/profiles';
 
 function home(): string { return mkdtempSync(join(tmpdir(), 'agyq-')); }
 
@@ -23,4 +23,42 @@ test('lists real home first then shadow homes in natural order, skipping dot dir
 
 test('only the real profile when ~/.agy-homes is missing', () => {
   assert.deepEqual(discoverProfiles(home()).map(p => p.name), ['agy']);
+});
+
+test('linux: shadow profiles run through their agy-N launcher', () => {
+  const tmp = home();
+  mkdirSync(join(tmp, '.agy-homes', '2'), { recursive: true });
+  const ps = discoverProfiles(tmp, 'linux');
+  assert.equal(ps[1].launcher, join(tmp, '.local/bin/agy-2'));
+  assert.equal(ps[0].launcher, undefined);
+});
+
+test('macOS: no launcher (the extension unlocks the keychain and sets HOME itself)', () => {
+  const tmp = home();
+  mkdirSync(join(tmp, '.agy-homes', '2'), { recursive: true });
+  assert.equal(discoverProfiles(tmp, 'darwin')[1].launcher, undefined);
+});
+
+test('windows: only the account currently in Credential Manager, named after the active profile', () => {
+  const tmp = home(), lad = home();
+  mkdirSync(join(tmp, '.agy-homes', '2'), { recursive: true });
+  assert.deepEqual(discoverProfiles(tmp, 'win32', lad).map(p => p.name), ['agy']);
+  mkdirSync(join(lad, 'agy-multi'), { recursive: true });
+  writeFileSync(join(lad, 'agy-multi', 'active.txt'), 'agy-3');
+  const ps = discoverProfiles(tmp, 'win32', lad);
+  assert.deepEqual(ps.map(p => p.name), ['agy-3']);
+  assert.equal(ps[0].isReal, true);
+  assert.equal(ps[0].home, tmp);
+});
+
+test('resolveAgy prefers the setting, then ~/.local/bin, then ~/.gemini/bin, then PATH', () => {
+  const tmp = home();
+  assert.equal(resolveAgy('', tmp, 'linux'), 'agy');
+  mkdirSync(join(tmp, '.gemini/bin'), { recursive: true });
+  writeFileSync(join(tmp, '.gemini/bin/agy.exe'), '');
+  assert.equal(resolveAgy('', tmp, 'win32'), join(tmp, '.gemini/bin/agy.exe'));
+  mkdirSync(join(tmp, '.local/bin'), { recursive: true });
+  writeFileSync(join(tmp, '.local/bin/agy'), '');
+  assert.equal(resolveAgy('', tmp, 'linux'), join(tmp, '.local/bin/agy'));
+  assert.equal(resolveAgy('~/x/agy', tmp, 'linux'), join(tmp, 'x/agy'));
 });

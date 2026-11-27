@@ -5,6 +5,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 const mode = process.env.FAKE_MODE ?? 'ok';
 import { spawn } from 'node:child_process';
 if (process.env.FAKE_PIDFILE) writeFileSync(process.env.FAKE_PIDFILE, String(process.pid));
+if (process.env.FAKE_ENVFILE) writeFileSync(process.env.FAKE_ENVFILE, JSON.stringify({ HOME: process.env.HOME, argv: process.argv.slice(2) }));
 // like agy starting MCP servers: a grandchild that ignores nothing and must die with the group
 if (process.env.FAKE_CHILD_PIDFILE) {
   const c = spawn(process.execPath, ['-e', 'setInterval(()=>{},1000)'], { stdio: 'ignore' });
