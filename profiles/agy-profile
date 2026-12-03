@@ -24,6 +24,14 @@ done
 
 python3 "$real/.local/bin/agy-profiles" sync >/dev/null 2>&1
 
+# share-app: use that app's data dir (e.g. the desktop app's), unless the caller picked one
+app=$(cat "$real/.local/state/agy-multi/app_data_dir" 2>/dev/null)
+if [ -n "$app" ]; then
+  has=
+  for a in "$@"; do case "$a" in --app_data_dir|--app_data_dir=*) has=1 ;; esac; done
+  [ -z "$has" ] && set -- "--app_data_dir=$app" "$@"
+fi
+
 export AGY_REAL_HOME="$real" PATH="$real/.agy-homes/.shims:$PATH" \
   GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=credential.helper GIT_CONFIG_VALUE_0= \
   GIT_CONFIG_KEY_1=credential.helper GIT_CONFIG_VALUE_1="$real/.agy-homes/.shims/git-credential-real"

@@ -59,6 +59,22 @@ agy-profiles doctor        # Windows: agy-multi doctor
 | after a crash / closed window | — | `agy-multi restore` |
 | uninstall | `./setup.sh --uninstall` | `.\setup.ps1 -Uninstall` |
 
+### Share conversations with the Antigravity desktop app (macOS / Linux)
+
+The desktop app runs the same agy engine but keeps its data in `~/.gemini/antigravity`, so by default the
+CLI's `/resume` only shows the app's conversations under its *Other* tab (to import one by one). To make
+the CLI and every `agy-N` use the app's data folder instead:
+
+```sh
+agy-profiles share-app antigravity   # copies your CLI conversations into the app's folder (never overwrites)
+agy-profiles share-app off           # back to ~/.gemini/antigravity-cli
+```
+
+`agy-N` then passes `--app_data_dir=antigravity` (unless you pass one), and plain `agy` does too through a
+small shell function in `.zshrc`/`.bashrc` (agy's updater replaces the binary, so it can't be wrapped). Your
+CLI skills and prompt history are linked into the app folder, `settings.json` is merged into it, and the old
+`~/.gemini/antigravity-cli` is left untouched. Restart open agy sessions after switching.
+
 Inside `agy-N`, `gh` and `git` still use your real credentials (via small shims), and `~` is the profile's shadow home whose entries link to your real files.
 
 ## VSCode extension: Agy Quota

@@ -20,6 +20,7 @@ case "$1" in
   whoami) secret-tool lookup service gemini username antigravity 2>/dev/null || echo "(none)" ;;
   env) echo "HOME=$HOME DBUS=${DBUS_SESSION_BUS_ADDRESS:-}" ;;
   git) printf "protocol=https\nhost=example.com\n\n" | git credential fill ;;
+  *) echo "ARGS: $*" ;;
 esac
 AGY
 chmod +x ~/.local/bin/agy
@@ -54,6 +55,14 @@ git config --global credential.helper store
 printf "https://realuser:realtoken@example.com\n" > ~/.git-credentials
 agy-2 git | grep -q "username=realuser" || fail "git credential not taken from the real home"
 echo "OK git credential shim uses the real home"
+
+# shared app data dir: agy-N passes it, unless the caller chose one
+agy-2 hello | grep -q "ARGS: hello" || fail "args changed without share-app"
+agy-profiles share-app antigravity >/dev/null
+agy-2 hello | grep -q "ARGS: --app_data_dir=antigravity hello" || fail "agy-2 did not pass the app dir"
+agy-2 --app_data_dir=x hello | grep -q "ARGS: --app_data_dir=x hello" || fail "caller app dir overridden"
+[ "$(bash -ic "agy hello" 2>/dev/null | tail -1)" = "ARGS: --app_data_dir=antigravity hello" ] || fail "plain agy (shell function) did not pass the app dir"
+echo "OK share-app: agy and agy-N use the app data dir"
 
 agy-profiles doctor | tail -12
 USER

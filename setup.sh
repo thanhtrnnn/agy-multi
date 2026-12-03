@@ -110,6 +110,24 @@ EOF
   echo "    updated $rc"
 done
 
+# ---- plain `agy` follows `agy-profiles share-app` too (a shell function: the agy binary itself
+# is replaced by its own updater, so it can't be wrapped)
+for rc in "$real/.zshrc" "$real/.bashrc"; do
+  [ -f "$rc" ] || continue
+  grep -q '>>> agy-multi app >>>' "$rc" && continue
+  cat >> "$rc" <<'EOF'
+
+# >>> agy-multi app >>>
+agy() {
+  _app=$(cat "${AGY_REAL_HOME:-$HOME}/.local/state/agy-multi/app_data_dir" 2>/dev/null)
+  case " $* " in *" --app_data_dir"*) _app= ;; esac
+  if [ -n "$_app" ]; then command agy "--app_data_dir=$_app" "$@"; else command agy "$@"; fi
+}
+# <<< agy-multi app <<<
+EOF
+  echo "    updated $rc (agy function)"
+done
+
 # ---- VSCode extension
 if [ $ext = 1 ]; then
   code=""

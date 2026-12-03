@@ -17,6 +17,8 @@ Commands
   agy-profiles accounts      which Google account each profile is signed in as (from agy logs)
   agy-profiles doctor        check that every profile is isolated and healthy
   agy-profiles autosync      install the background sync (LaunchAgent / systemd user timer)
+  agy-profiles share-app X   CLI uses app data dir X (e.g. antigravity = the desktop app), so the
+                             app and the CLI list the same conversations; `share-app off` undoes it
 
 Linux: AGY_MULTI_NO_KEYRING=1 makes agy-N skip gnome-keyring and keep its login in a file in its home.
 
@@ -60,6 +62,11 @@ CLI_SHARED_FILES = ["history.jsonl", "conversation_summaries.db", "conversation_
                     "conversation_summaries.db-shm"]
 CACHE_SHARED_FILES = ["conversation_metadata.json", "last_conversations.json", "default_project_id.txt"]
 UNION_KEYS = {"trustedWorkspaces"}
+# Optional: make the CLI use another app's data dir (e.g. the desktop app's "antigravity") so
+# both list the same conversations. agy-profile and the shell `agy` function add --app_data_dir.
+APP_FILE = STATE_DIR / "app_data_dir"
+APP_SHARED_DIRS = CLI_SHARED_DIRS + ["knowledge", "html_artifacts", "browser_recordings", "chapter_titles",
+                                     "playground"]
 MISSING = object()
 
 KC_SERVICE = "agy-profile-keychain"
@@ -162,6 +169,67 @@ def build_home(home):
     (rc / "cache").mkdir(exist_ok=True)
     for n in CACHE_SHARED_FILES:
         link(pc / "cache" / n, rc / "cache" / n)
+    a = app_dir()
+    if a:
+        ra, pa = rg / a, pg / a
+        prepare_real_app(a)
+        real_dir(pa)
+        for n in APP_SHARED_DIRS:
+            link(pa / n, ra / n)
+        for n in CLI_SHARED_FILES:
+            link(pa / n, ra / n)
+        real_dir(pa / "cache")
+        for n in CACHE_SHARED_FILES:
+            link(pa / "cache" / n, ra / "cache" / n)
+
+
+def app_dir():
+    try:
+        a = APP_FILE.read_text().strip()
+    except OSError:
+        return None
+    return a if a and a != "antigravity-cli" and "/" not in a else None
+
+
+def prepare_real_app(a):
+    """The real app dir gets the CLI's skills and prompt history (only where it has none of its own)."""
+    ra, rc = REAL / ".gemini" / a, REAL / ".gemini/antigravity-cli"
+    ra.mkdir(parents=True, exist_ok=True)
+    for n in APP_SHARED_DIRS:
+        if n not in ("skills",):
+            (ra / n).mkdir(exist_ok=True)
+    (ra / "cache").mkdir(exist_ok=True)
+    for n in ("skills", "history.jsonl"):
+        if not os.path.lexists(str(ra / n)) and (rc / n).exists():
+            os.symlink(str(rc / n), str(ra / n))
+
+
+def migrate_cli_conversations(a):
+    """Copy CLI conversations (and their brain dirs) the app dir does not have. Never overwrites."""
+    import sqlite3
+    rc, ra = REAL / ".gemini/antigravity-cli", REAL / ".gemini" / a
+    copied = 0
+    for src in sorted((rc / "conversations").glob("*.db")):
+        dst = ra / "conversations" / src.name
+        if os.path.lexists(str(dst)) or (ra / "conversations" / (src.stem + ".pb")).exists():
+            continue
+        tmp = dst.with_name(dst.name + ".agy-multi-tmp")
+        sconn = sqlite3.connect("file:%s?mode=ro" % src, uri=True)  # consistent copy, WAL included
+        dconn = sqlite3.connect(str(tmp))
+        try:
+            sconn.backup(dconn)
+        finally:
+            dconn.close()
+            sconn.close()
+        os.chmod(str(tmp), 0o600)
+        tmp.rename(dst)
+        b = rc / "brain" / src.stem
+        if b.is_dir() and not os.path.lexists(str(ra / "brain" / src.stem)):
+            shutil.copytree(str(b), str(ra / "brain" / src.stem), symlinks=True)
+        copied += 1
+    if copied:
+        log("copied %d CLI conversation(s) into %s" % (copied, ra))
+    return copied
 
 
 # ---------------------------------------------------------------- per-profile secret store
@@ -256,8 +324,8 @@ def read_settings(p):
 
 
 def settings_files(homes):
-    return [REAL / ".gemini/antigravity-cli/settings.json"] + [
-        h / ".gemini/antigravity-cli/settings.json" for h in homes]
+    dirs = ["antigravity-cli"] + ([app_dir()] if app_dir() else [])
+    return [base / ".gemini" / d / "settings.json" for d in dirs for base in [REAL] + list(homes)]
 
 
 def sync_settings(homes, state):
@@ -311,6 +379,8 @@ def cmd_sync(names=()):
         (HOMES / n).mkdir(exist_ok=True)
     homes = profile_dirs()
     write_shims()
+    if app_dir():
+        prepare_real_app(app_dir())
     for h in homes:
         try:
             build_home(h)
@@ -450,11 +520,35 @@ def cmd_doctor():
     report(not dup, "every profile has a different account" if not dup else
            "same account in %s — either signed in twice, or logins are NOT isolated (run `agy-N`, /logout, "
            "sign in with the right account, then rerun doctor)" % "; ".join(", ".join(v) for v in dup.values()))
+    print("shared app data dir")
+    a = app_dir()
+    if a:
+        report((REAL / ".gemini" / a / "conversations").is_dir(), "agy and agy-N use ~/.gemini/%s (same conversations as that app)" % a)
+        report(os.path.lexists(str(REAL / ".gemini" / a / "skills")), "CLI skills available there", warn=True)
+    else:
+        report(True, "off: the CLI uses ~/.gemini/antigravity-cli (agy-profiles share-app antigravity to share the desktop app's)")
     print("background sync")
     report(autosync_installed(), "installed" if autosync_installed() else "not installed (agy-profiles autosync)",
            warn=True)
     print("\n%s" % ("all good" if not bad else "%d problem(s)" % bad))
     return 1 if bad else 0
+
+
+def cmd_share_app(args):
+    """share-app antigravity | off: the CLI uses that app's data dir (conversations shared both ways)."""
+    if not args or "/" in args[0] or args[0].startswith("."):
+        sys.exit("usage: agy-profiles share-app <app data dir, e.g. antigravity> | off")
+    STATE_DIR.mkdir(parents=True, exist_ok=True)
+    if args[0] == "off":
+        if APP_FILE.exists():
+            APP_FILE.unlink()
+        print("the CLI uses its own data dir again (~/.gemini/antigravity-cli)")
+        return
+    APP_FILE.write_text(args[0] + "\n")
+    cmd_sync()
+    n = migrate_cli_conversations(args[0])
+    print("agy and agy-N now use ~/.gemini/%s (copied %d CLI conversation(s) there). "
+          "Restart running agy sessions." % (args[0], n))
 
 
 def find_agy():
@@ -531,6 +625,8 @@ def main(argv):
         return cmd_doctor()
     elif cmd == "autosync":
         cmd_autosync()
+    elif cmd == "share-app":
+        cmd_share_app(args)
     elif cmd == "kc-unlocked":  # macOS, for agy-profile: is the login keychain unlocked? (no UI)
         return 0 if keychain_unlocked(Path(args[0]) if args else REAL_KC) else 1
     else:

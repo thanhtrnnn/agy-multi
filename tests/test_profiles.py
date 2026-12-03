@@ -184,6 +184,63 @@ class LinuxHome(Base):
         self.assertEqual(m.last_login(self.real)[0], "new@x.com")
 
 
+class ShareApp(Base):
+    def setUp(self):
+        super().setUp()
+        app = self.real / ".gemini/antigravity"
+        for d in ["conversations", "brain/app1", "daemon", "log"]:
+            (app / d).mkdir(parents=True)
+        (app / "conversations/app1.db").write_text("app")
+        (app / "conversation_summaries.db").write_text("appdb")
+        cli = self.real / ".gemini/antigravity-cli"
+        (cli / "skills").mkdir()
+        (cli / "skills/s1").write_text("skill")
+        (cli / "history.jsonl").write_text("h\n")
+        (cli / "brain/c1").mkdir(parents=True)
+        (cli / "brain/c1/plan.md").write_text("p")
+        self.m = load(self.real)
+        self.m.cmd_share_app(["antigravity"])
+
+    def test_cli_skills_and_history_reach_the_app_dir(self):
+        app = self.real / ".gemini/antigravity"
+        self.assertEqual((app / "skills/s1").read_text(), "skill")
+        self.assertEqual((app / "history.jsonl").read_text(), "h\n")
+
+    def test_profile_app_dir_shares_conversations_but_not_daemon(self):
+        self.m.cmd_add(["2"])
+        pa = self.real / ".agy-homes/2/.gemini/antigravity"
+        self.assertEqual((pa / "conversations/app1.db").read_text(), "app")
+        self.assertTrue((pa / "conversations").is_symlink())
+        self.assertTrue((pa / "conversation_summaries.db").is_symlink())
+        self.assertFalse(os.path.lexists(pa / "daemon"))  # hub discovery is per account
+        self.assertFalse(os.path.lexists(pa / "log"))
+
+    def test_settings_merged_into_app_dir(self):
+        app_s = self.real / ".gemini/antigravity/settings.json"
+        self.assertEqual(json.loads(app_s.read_text())["model"], "a")
+        self.assertFalse(app_s.is_symlink())
+
+    def test_cli_conversations_copied_once_never_overwritten(self):
+        import sqlite3
+        cli = self.real / ".gemini/antigravity-cli"
+        for i in ("c1", "app1"):
+            con = sqlite3.connect(str(cli / ("conversations/%s.db" % i)))
+            con.execute("create table t(x)"); con.execute("insert into t values ('cli')"); con.commit(); con.close()
+        self.m.cmd_share_app(["antigravity"])
+        app = self.real / ".gemini/antigravity"
+        con = sqlite3.connect(str(app / "conversations/c1.db"))
+        self.assertEqual(con.execute("select x from t").fetchone()[0], "cli"); con.close()
+        self.assertEqual((app / "conversations/app1.db").read_text(), "app")  # existing app copy kept
+        self.assertEqual((app / "brain/c1/plan.md").read_text(), "p")
+
+    def test_launcher_reads_the_shared_app_dir(self):
+        self.assertEqual((self.real / ".local/state/agy-multi/app_data_dir").read_text().strip(), "antigravity")
+
+    def test_share_app_off(self):
+        self.m.cmd_share_app(["off"])
+        self.assertFalse((self.real / ".local/state/agy-multi/app_data_dir").exists())
+
+
 class MacKeychain(Base):
     def test_sync_never_touches_keychains_while_login_keychain_is_locked(self):
         m = load(self.real, "Darwin")
